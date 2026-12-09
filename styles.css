@@ -1,0 +1,146 @@
+/* Plugin-owned styles only; host theme tokens supply light/dark colors. */
+.ba-page-decisions { max-height: 55vh; overflow: auto; margin: 12px 0; }
+.ba-page-decisions > details { padding: 10px 0; border-bottom: 1px solid var(--background-modifier-border); }
+.ba-page-decisions summary { cursor: pointer; overflow-wrap: anywhere; }
+.ba-page-decisions pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-smallest); }
+.ba-page-decisions summary:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.ba-captured-info { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--background-modifier-border); border-radius: 8px; }
+.ba-captured-info > summary, .ba-captured-entry > summary { cursor: pointer; overflow-wrap: anywhere; }
+.ba-captured-info > summary { font-weight: 600; }
+.ba-captured-search { display: block; width: 100%; margin: 10px 0; }
+.ba-captured-list { max-height: 36vh; overflow: auto; }
+.ba-captured-entry { padding: 8px 0; border-top: 1px solid var(--background-modifier-border); }
+.ba-captured-entry dl { display: grid; grid-template-columns: minmax(90px, .3fr) minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; font-size: 12px; line-height: 1.5; }
+.ba-captured-entry dt { color: var(--text-muted); }
+.ba-captured-entry dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ba-captured-info :is(summary, .ba-captured-search):focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.ba-captured-entry[hidden] { display: none; }
+.ba-translation { display: block; margin: .45em 0 .7em; padding-left: .8em; border-left: 2px solid var(--interactive-accent); color: var(--text-muted); font-size: .95em; line-height: 1.65; white-space: pre-wrap; font-weight: normal; }
+.ba-error { border-color: var(--text-error); }
+.setting-items.ba-settings-container { background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 0; }
+.setting-items > .setting-item.ba-custom-settings { display: block; width: 100%; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.ba-settings { --ba-control-width: 260px; container-type: inline-size; max-width: 880px; margin: 0 auto; padding-bottom: 24px; }
+.ba-settings .ba-settings-intro { margin: 0 0 22px; }
+.ba-settings.ba-settings .ba-settings-intro .setting-item { padding: 0; border: 0; }
+.ba-settings-intro .setting-item-name { font-size: 22px; font-weight: 650; letter-spacing: -.025em; line-height: 1.4; }
+.ba-settings-intro p { margin: 5px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+.ba-settings-status { padding: 0 14px; background: var(--background-secondary); border-radius: 8px; }
+.ba-general-settings { margin: 4px 0 24px; }
+.ba-general-settings > .ba-settings-note { margin: 0; }
+.ba-settings.ba-settings .setting-item { display: flex; align-items: center; gap: 20px; margin: 0; padding: 14px 0; border-radius: 0; background: transparent; }
+.ba-settings .setting-item-info { flex: 1; min-width: 0; margin-inline: 0; }
+.ba-settings .setting-item-name { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.ba-settings .setting-item-description { margin-top: 3px; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
+.ba-settings .setting-item-control { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; flex: 0 0 var(--ba-control-width); width: var(--ba-control-width); min-width: 0; }
+.ba-settings .setting-item-control :is(input[type=text], input[type=password], select) { width: 100%; max-width: 100%; min-width: 0; flex: 1 1 160px; }
+.ba-settings :is(input[type=text], input[type=password], select, button) { min-height: var(--input-height, 32px); }
+.ba-settings textarea { min-height: 90px; width: 100%; }
+.ba-settings.ba-settings .ba-settings-status .setting-item { border: 0; }
+.ba-settings.ba-settings .ba-settings-status .setting-item-control { width: auto; flex: 0 0 auto; }
+/* Copilot-like elevated groups; host theme tokens keep the surface coherent in light and dark. */
+.ba-settings-section { margin: 0 0 18px; padding: 0 20px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-secondary); box-shadow: 0 2px 8px var(--background-modifier-box-shadow, rgba(0, 0, 0, .10)); }
+.ba-settings-section > .ba-section-body > .ba-method-panel { padding: 0 0 12px; border: 0; border-bottom: 1px solid var(--background-modifier-border); border-radius: 0; background: transparent; }
+.ba-settings-section .ba-cli-policy { background: var(--background-primary); }
+.ba-settings-section .ba-cli-advanced { border-bottom: 0; }
+.ba-settings-section[hidden] { display: none; }
+.ba-cli-policy { display: inline-block; padding: 4px 9px; border-radius: 5px; background: var(--background-secondary); color: var(--text-muted); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+.ba-cli-advanced { margin: 8px 0; border-top: 1px solid var(--background-modifier-border); border-bottom: 1px solid var(--background-modifier-border); }
+.ba-cli-advanced > summary { padding: 12px 0; cursor: pointer; font-size: 13px; color: var(--text-muted); }
+.ba-cli-advanced > summary:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; border-radius: 3px; }
+.ba-settings.ba-settings .ba-cli-advanced > .setting-item:first-of-type { border-top: 0; }
+.ba-cli-guide { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.65; }
+.ba-cli-guide > summary { cursor: pointer; width: fit-content; }
+.ba-cli-guide > summary:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 3px; border-radius: 3px; }
+.ba-cli-guide p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.ba-settings-section > summary { display: flex; align-items: center; gap: 14px; padding: 20px 0 16px; cursor: pointer; list-style: none; user-select: none; }
+.ba-settings-section > summary::-webkit-details-marker { display: none; }
+.ba-settings-section > summary::after { content: ''; flex: none; width: 6px; height: 6px; margin-right: 5px; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); }
+.ba-settings-section[open] > summary::after { transform: rotate(45deg); }
+.ba-settings-section > summary:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 3px; border-radius: 4px; }
+.ba-section-label { flex: 1; min-width: 0; }
+.ba-section-title { display: block; font-size: 15px; font-weight: 650; color: var(--text-normal); line-height: 1.5; }
+.ba-section-description { display: block; margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }
+.ba-section-body { padding: 0 0 20px; }
+.ba-section-body > .setting-item:first-child, .ba-service-form > .setting-item:first-child { border-top: 0; }
+.ba-list-summary, .ba-settings-note, .ba-service-feedback, .ba-section-body > p { color: var(--text-muted); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.ba-service-feedback { color: var(--text-normal); margin: 10px 0 0; }
+.ba-service-feedback:empty { display: none; }
+.ba-inline-notice { margin: 10px 0; padding: 10px 12px; border-inline-start: 2px solid var(--interactive-accent); background: var(--background-secondary); border-radius: 0 6px 6px 0; font-size: 12px; line-height: 1.6; color: var(--text-normal); }
+.ba-inline-notice:empty { display: none; }
+.ba-keychain-guide { margin: 0 0 12px; padding: 10px 12px; background: var(--background-secondary); border-radius: 6px; color: var(--text-muted); font-size: 12px; line-height: 1.65; }
+.ba-keychain-guide summary { cursor: pointer; font-weight: 500; color: var(--text-normal); }
+.ba-keychain-guide ol { padding-left: 20px; margin: 12px 0 0; }
+.ba-keychain-guide li + li { margin-top: 8px; }
+.ba-keychain-guide li strong { margin-right: 8px; color: var(--text-normal); }
+.ba-keychain-guide-footnote { margin: 12px 0 0; }
+/* One route and one selected method govern every plugin row. */
+.ba-method-panel { border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 12px 14px; margin: 0 0 12px; background: var(--background-secondary); }
+.ba-route { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; line-height: 1.6; }
+.ba-route-label { color: var(--text-muted); }
+.ba-route-value { color: var(--text-normal); font-weight: 600; }
+.ba-settings.ba-settings .ba-method-panel .setting-item { border-top: 0; padding: 10px 0 4px; }
+.ba-method-description { margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
+.ba-settings.ba-settings .ba-plugin-search { border: 0; padding: 6px 0 10px; }
+.ba-list-summary { margin: 0 0 8px; }
+.ba-settings.ba-settings .ba-plugin-row { padding: 14px 0; }
+.ba-settings.ba-settings .ba-plugin-row .ba-plugin-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: 0 1 auto; width: auto; max-width: 55%; }
+.ba-plugin-actions button { min-width: 0; height: auto; padding: 6px 10px; white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+.ba-settings.ba-settings .ba-plugin-row .ba-plugin-actions-source { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex-basis: 240px; width: 240px; }
+.ba-plugin-actions-source button { width: 100%; }
+.ba-plugin-actions-source button:last-child { grid-column: 2; }
+.ba-task-record { padding: 12px 0; border-bottom: 1px solid var(--background-modifier-border); overflow-wrap: anywhere; }
+.ba-task-record strong { font-size: 13px; }
+.ba-task-record p { margin: 4px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
+.ba-task-record[data-state=failed] strong, .ba-task-record[data-state=interrupted] strong { color: var(--text-error); }
+.ba-settings-section[data-section=tasks] > .ba-section-body { max-height: 440px; overflow: auto; }
+.ba-empty { margin: 0; padding: 24px 0; text-align: center; color: var(--text-muted); }
+/* Prompt editor: task header, editor, disclosure, advanced inspection, footer. */
+.modal.ba-prompt-modal { width: min(780px, calc(100vw - 40px)); }
+.ba-source-prompt { padding-bottom: 0; }
+.ba-prompt-header { margin: 0 0 18px; }
+.ba-prompt-plugin { font-size: 17px; font-weight: 650; line-height: 1.5; }
+.ba-prompt-subtitle { margin-top: 3px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.ba-prompt-header p { color: var(--text-muted); font-size: 13px; line-height: 1.6; margin: 10px 0 0; }
+.ba-prompt-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.ba-prompt-toolbar label { font-size: 13px; font-weight: 600; }
+.ba-prompt-toolbar .setting-item { border: 0; margin: 0; padding: 0; }
+.ba-prompt-toolbar .setting-item-info { display: none; }
+.ba-source-prompt .ba-prompt-editor { display: block; width: 100%; min-height: 280px; padding: 12px; resize: vertical; border-radius: 8px; background: var(--background-secondary); font-family: var(--font-monospace); font-size: 12px; line-height: 1.7; tab-size: 2; }
+.ba-prompt-disclosure { margin: 14px 0; padding: 11px 12px; border: 1px solid var(--background-modifier-border); border-radius: 6px; }
+.ba-prompt-disclosure strong { font-size: 12px; font-weight: 600; }
+.ba-prompt-disclosure p { margin: 5px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
+.ba-prompt-inspections details { border-top: 1px solid var(--background-modifier-border); padding: 10px 0; }
+.ba-prompt-inspections summary { cursor: pointer; color: var(--text-muted); font-size: 12px; }
+.ba-source-prompt pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
+.ba-prompt-footer { position: sticky; bottom: 0; padding: 12px 0 0; background: var(--background-primary); border-top: 1px solid var(--background-modifier-border); }
+.ba-prompt-footer .setting-item { border: 0; margin: 0; padding: 0; }
+.ba-prompt-footer .setting-item-info { display: none; }
+.ba-prompt-footer .setting-item-control { width: 100%; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+/* Offline dictionary editor: searchable entries, original text, replacement, feedback. */
+.ba-dictionary-editor .ba-dictionary-search, .ba-dictionary-editor .ba-dictionary-list, .ba-dictionary-editor .ba-dictionary-value { display: block; width: 100%; max-width: 100%; margin: 10px 0; }
+.ba-dictionary-editor .ba-dictionary-list { height: 180px; padding: 6px; background: var(--background-secondary); }
+.ba-dictionary-list option { padding: 5px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ba-dictionary-source { max-height: 160px; overflow: auto; padding: 12px; border-radius: 6px; background: var(--background-secondary); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.ba-dictionary-editor .ba-dictionary-value { min-height: 110px; resize: vertical; padding: 10px 12px; font-size: 14px; line-height: 1.6; }
+.ba-dictionary-editor > .setting-item { border-top: 1px solid var(--background-modifier-border); }
+.ba-dictionary-editor > .setting-item .setting-item-control { flex-wrap: wrap; gap: 8px; }
+@container (max-width: 520px) {
+ .ba-settings.ba-settings .setting-item { flex-wrap: wrap; gap: 8px; }
+ .ba-settings .setting-item-info { flex: 1 1 100%; }
+ .ba-settings.ba-settings .setting-item-control { flex: 1 1 100%; width: 100%; justify-content: flex-start; }
+ .ba-settings.ba-settings .ba-plugin-row .setting-item-control { max-width: 100%; flex: 1 1 100%; }
+ .ba-settings.ba-settings .ba-settings-status .setting-item { flex-wrap: nowrap; }
+ .ba-settings.ba-settings .ba-settings-status .setting-item-info { flex: 1; }
+ .ba-settings.ba-settings .ba-settings-status .setting-item-control { flex: 0 0 auto; width: auto; }
+}
+@media (max-width: 520px) {
+ .ba-settings.ba-settings .setting-item { flex-wrap: wrap; gap: 8px; }
+ .ba-settings.ba-settings .setting-item-info { flex: 1 1 100%; }
+ .ba-settings.ba-settings .setting-item-control { flex: 1 1 100%; width: 100%; justify-content: flex-start; }
+ .ba-settings.ba-settings .ba-plugin-row .setting-item-control { max-width: 100%; flex: 1 1 100%; }
+ .ba-settings.ba-settings .ba-settings-status .setting-item { flex-wrap: nowrap; }
+ .ba-settings.ba-settings .ba-settings-status .setting-item-info { flex: 1; }
+ .ba-settings.ba-settings .ba-settings-status .setting-item-control { flex: 0 0 auto; width: auto; }
+ .modal.ba-prompt-modal { width: calc(100vw - 24px); }
+ .ba-source-prompt .ba-prompt-editor { min-height: 220px; }
+}

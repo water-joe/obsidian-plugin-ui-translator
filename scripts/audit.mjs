@@ -1,0 +1,10 @@
+import {spawnSync} from 'node:child_process';
+import {dirname,join} from 'node:path';
+const npm=process.env.npm_execpath||join(dirname(process.execPath),'node_modules/npm/bin/npm-cli.js');
+const result=spawnSync(process.execPath,[npm,'audit','--json'],{encoding:'utf8',timeout:120000});
+if(result.error)throw result.error;
+const report=JSON.parse(result.stdout);
+if(report.error||!report.metadata||!report.vulnerabilities)throw new Error('Audit unavailable');
+console.log(JSON.stringify(report,null,2));
+if(result.status!==0||Object.keys(report.vulnerabilities).length)throw new Error('Dependency audit failed');
+console.log('No known vulnerabilities.');

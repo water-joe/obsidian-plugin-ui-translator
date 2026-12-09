@@ -1,0 +1,41 @@
+name: Verify source and package
+
+on:
+  push:
+    branches: [main]
+    tags: ['*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run verify
+      - run: npm run audit:release
+      - run: npm ls --all
+      - run: sha256sum -c dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: plugin-package-${{ github.sha }}
+          path: |
+            dist/*/main.js
+            dist/*/manifest.json
+            dist/*/styles.css
+            dist/*.zip
+            dist/*.sha256
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+# Verification only: this workflow never creates a public release or publishes a package.

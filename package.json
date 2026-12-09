@@ -1,0 +1,43 @@
+{
+  "name": "obsidian-multilingual-ui-translator",
+  "version": "0.5.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "audit:release": "node scripts/audit.mjs",
+    "clean": "node scripts/clean.mjs",
+    "clean:test": "node scripts/clean.mjs test",
+    "check:source": "node scripts/source-check.mjs",
+    "verify": "npm run check:source && npm run check && npm run lint && npm test && npm run build && npm run package",
+    "verify:cli": "node scripts/verify-cli.mjs",
+    "reproduce": "node scripts/reproduce.mjs",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "node build.mjs",
+    "lint": "eslint src tests scripts *.mjs vitest.config.ts manifest.json LICENSE --max-warnings 0",
+    "release:check": "node scripts/release-check.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
+    "eslint": "9.39.5",
+    "eslint-plugin-obsidianmd": "0.5.1",
+    "jsdom": "^26.0.0",
+    "obsidian": "^1.8.7",
+    "typescript": "^5.8.0",
+    "typescript-eslint": "8.72.1",
+    "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "acorn": "^8.19.0",
+    "smol-toml": "1.9.1"
+  },
+  "overrides": {
+    "minimatch@>=7 <11.0.1": "^11.0.1"
+  },
+  "license": "MIT",
+  "author": "water-joe"
+}

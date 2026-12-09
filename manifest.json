@@ -1,0 +1,10 @@
+{
+  "id": "multilingual-ui-translator",
+  "name": "UI Translator",
+  "version": "0.5.1",
+  "minAppVersion": "1.11.5",
+  "description": "Translate plugin interfaces and current-theme Style Settings into your chosen language, following the app language by default, with offline dictionaries and preserved original files.",
+  "author": "water-joe",
+  "authorUrl": "https://github.com/water-joe",
+  "isDesktopOnly": false
+}

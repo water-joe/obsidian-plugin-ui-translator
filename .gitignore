@@ -1,0 +1,27 @@
+node_modules/
+dist/
+coverage/
+tests/artifacts/
+work/
+qa/
+*.zip
+*.log
+*.pending
+*.tsbuildinfo
+
+# Local credentials, tool settings and operating-system files
+.env
+.env.*
+!.env.example
+.claude/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Never commit vault settings, dictionaries, progress or credentials
+**/data.json
+**/translations.json
+**/progress-*.json
+**/credentials.json
+**/settings.local.json
