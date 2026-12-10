@@ -1,5 +1,19 @@
 # 验证范围与证据
 
+## 0.5.3 本地发布验证（2026-12-10）
+
+当前身份为 **UI Translator**，ID `multilingual-ui-translator`，版本 `0.5.3`，最低 Obsidian 版本仍为 `1.11.5`。本次仅同步版本元数据和发布说明，未修改业务源码、测试或依赖。
+
+Windows／Node.js v24.13.0，使用锁文件执行 `npm ci --ignore-scripts` 后：
+
+- `npm run verify` 通过：89 个源码清单文件／文档链接、TypeScript、零警告 lint、22 个测试文件／220 项测试、构建和安装包验收。
+- `npm run audit:release` 通过：查询时已知漏洞 0 项；`npm ls --all` 退出码 0。
+- `sha256sum -c dist/SHA256SUMS` 通过：三个安装文件和 `multilingual-ui-translator-0.5.3.zip` 均匹配。
+- `main.js`（569,321 字节）和 `styles.css`（14,530 字节）的 SHA-256 与既有 GitHub `0.5.1` 附件 digest 一致；manifest 版本已更新至 `0.5.3`。
+- 打包验收包含移动宿主模拟和离线重载，但本轮未运行真实模型请求、真实宿主或手机硬件验收，未修改日常库。
+
+本节仅记录本地验证，不把它当作 GitHub CI、社区客户端安装／更新或全平台验收的证明。社区目录维护者已告知条目更新完成并要求发布 `0.5.3`；安装状态仍需另行验证。以下为各历史快照，旧版本号、哈希及“当前”描述均只对应各自执行时间。
+
 > 发布状态更新（2026-12-09）：维护者已授权将本次验收源码和 `0.5.1` 安装包发布到 https://github.com/water-joe/obsidian-plugin-ui-translator，并继续申请社区目录。下方“未公开／未提交”等表述描述验收执行时的历史状态，不是当前发布状态。社区目录审核、原作者市场许可及真机验收不因 GitHub 发布自动完成。
 
 日期：2026-12-09。当前本地身份为 **Multilingual UI Translator**，ID **`multilingual-ui-translator`**，项目目录 **`obsidian-multilingual-ui-translator`**，插件作者 **water-joe**；工作版本暂为 `0.5.1`。没有公开发布。自动化、既有真实插件样本与未测试范围分开记录，不能相互替代。

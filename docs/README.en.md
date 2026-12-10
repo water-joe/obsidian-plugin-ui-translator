@@ -4,9 +4,9 @@
 
 Translate Obsidian plugin interfaces and current-theme Style Settings labels, then reuse saved dictionaries offline. **This plugin does not translate note bodies or rewrite plugin or theme source files.**
 
-> **Releases and installation:** the current version is `0.5.1`, with plugin ID `multilingual-ui-translator`. [Source on GitHub](https://github.com/water-joe/obsidian-plugin-ui-translator) · [Release downloads](https://github.com/water-joe/obsidian-plugin-ui-translator/releases). [Community listing](https://community.obsidian.md/plugins/multilingual-ui-translator) is public; client search and installation have not been verified. Manual installation remains available below. A GitHub release does not establish community review approval.
+> **Releases and installation:** the current version is `0.5.3`, with plugin ID `multilingual-ui-translator`. [Source on GitHub](https://github.com/water-joe/obsidian-plugin-ui-translator) · [Release downloads](https://github.com/water-joe/obsidian-plugin-ui-translator/releases). [Community listing](https://community.obsidian.md/plugins/multilingual-ui-translator) is public; client search and installation have not been verified. Manual installation remains available below. A GitHub release does not establish community review approval.
 
-**Recreated repository, starting at 0.5.1:** the display name is **UI Translator**, replacing earlier names **Multilingual UI Translator** and **Plugin UI Translator**. The plugin ID, installation directory, settings and dictionaries are unchanged. Repository recreation does not reset community review or installed versions; users of an earlier `0.5.1` or `0.5.2` should replace the three program files manually.
+**Version 0.5.3, same plugin ID:** the display name is **UI Translator**, replacing earlier names **Multilingual UI Translator** and **Plugin UI Translator**. The plugin ID, installation directory, settings and dictionaries are unchanged. The community-directory maintainer has reported updating the entry and requested this version above the previously recorded `0.5.2`; client installation and updates still need verification. There is no need to recreate the repository or change the ID.
 
 ## Features
 
@@ -21,7 +21,7 @@ Translate Obsidian plugin interfaces and current-theme Style Settings labels, th
 
 Requires **Obsidian 1.11.5 or newer**. Installation is currently manual and does not depend on community-directory inclusion.
 
-1. Use a trusted release package, or build locally using the [development](#development) instructions below. The build places installation files in `dist/multilingual-ui-translator/` and creates `dist/multilingual-ui-translator-0.5.1.zip`.
+1. Use a trusted release package, or build locally using the [development](#development) instructions below. The build places installation files in `dist/multilingual-ui-translator/` and creates `dist/multilingual-ui-translator-0.5.3.zip`.
 2. Copy the three files into your vault configuration directory (normally `.obsidian`), preserving the following structure. When using the ZIP, extract its `multilingual-ui-translator/` folder into `plugins/`; do not nest another folder with the same name.
 
    ```text
