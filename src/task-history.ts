@@ -7,7 +7,7 @@ export type TaskKind='labels'|'theme'|'source'|'page';
 export type TaskState='running'|'success'|'failed'|'cancelled'|'interrupted';
 export interface TaskCounts {total:number;completed:number;reused:number;translated:number}
 export interface TranslationTask {
- id:string;kind:TaskKind;target:string;language:string;startedAt:string;finishedAt?:string;
+ id:string;kind:TaskKind;target:string;targetId?:string;language:string;startedAt:string;finishedAt?:string;
  state:TaskState;counts?:TaskCounts;processed?:number;reason?:string;
 }
 export const TASK_HISTORY_LIMIT=30;
@@ -23,6 +23,7 @@ export function taskReason(error:unknown):string{
 function readTask(value:unknown):TranslationTask{
  if(!isRecord(value)||typeof value.id!=='string'||typeof value.target!=='string'||value.target.length>300||typeof value.language!=='string'||value.language.length>100||typeof value.startedAt!=='string'||!Number.isFinite(Date.parse(value.startedAt))||!['labels','theme','source','page'].includes(String(value.kind))||!['running','success','failed','cancelled','interrupted'].includes(String(value.state)))throw new Error('任务记录格式损坏，原文件已保留');
  const task:TranslationTask={id:value.id,kind:value.kind as TaskKind,target:value.target,language:value.language,startedAt:value.startedAt,state:value.state as TaskState};
+ if(value.targetId!==undefined){if(typeof value.targetId!=='string'||!value.targetId||value.targetId.length>300)throw new Error('任务记录格式损坏，原文件已保留');task.targetId=value.targetId;}
  if(value.finishedAt!==undefined){if(typeof value.finishedAt!=='string'||!Number.isFinite(Date.parse(value.finishedAt)))throw new Error('任务记录格式损坏，原文件已保留');task.finishedAt=value.finishedAt;}
  if(value.counts!==undefined){
   const c=value.counts;if(!isRecord(c)||!['total','completed','reused','translated'].every(key=>Number.isSafeInteger(c[key])&&Number(c[key])>=0)||Number(c.completed)>Number(c.total)||Number(c.reused)+Number(c.translated)!==c.completed)throw new Error('任务记录格式损坏，原文件已保留');
@@ -56,9 +57,13 @@ export class TaskHistory {
   const operation=this.pending.catch(()=>{}).then(()=>this.files.write(file,snapshot));this.pending=operation;
   try{await operation;this.warning=false;}catch{this.warning=true;}
  }
- async start(kind:TaskKind,target:string,language:string){
+ async clear(){
+  const operation=this.pending.catch(()=>{}).then(()=>this.files.write(file,'[]'));this.pending=operation;
+  await operation;this.records=[];this.writable=true;this.warning=false;
+ }
+ async start(kind:TaskKind,target:string,language:string,targetId?:string){
   const startedAt=new Date().toISOString();
-  const task:TranslationTask={id:bytesToHex(randomBytes(16)),kind,target:target.slice(0,300),language:language.slice(0,100),startedAt,state:'running'};
+  const task:TranslationTask={id:bytesToHex(randomBytes(16)),kind,target:target.slice(0,300),...(targetId?{targetId:targetId.slice(0,300)}:{}),language:language.slice(0,100),startedAt,state:'running'};
   this.records=[task,...this.records].slice(0,TASK_HISTORY_LIMIT);await this.save();return task;
  }
  async checkpoint(task:TranslationTask,counts:TaskCounts){task.counts={...counts};await this.save();}

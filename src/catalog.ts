@@ -46,6 +46,17 @@ function contexts(value:unknown):Pack['contexts']{
   return [role,Object.fromEntries(Object.entries(entries).map(([source,target])=>[source,validateTranslation(source,target)]))];
  }));
 }
+/** Validate and project known fields only; shared by disk loading and portable backups. */
+export function parsePacks(data:unknown):Pack[]{
+ if(!Array.isArray(data))throw new Error('翻译词典格式损坏，原文件保留');
+ const seen=new Set<string>();
+ return (data as unknown[]).map(item=>{
+  if(!isRecord(item)||typeof item.pluginId!=='string'||!item.pluginId||typeof item.language!=='string'||!item.language||typeof item.version!=='string'||typeof item.sourceHash!=='string'||typeof item.updatedAt!=='string'||!isRecord(item.strings))throw new Error('翻译词典格式损坏，原文件保留');
+  const key=JSON.stringify([item.pluginId,item.language]);if(seen.has(key))throw new Error('导入文件包含重复词典');seen.add(key);
+  const strings=Object.fromEntries(Object.entries(item.strings).map(([source,value])=>[source,validateTranslation(source,value)]));
+  return {pluginId:item.pluginId,language:item.language,version:item.version,sourceHash:item.sourceHash,updatedAt:item.updatedAt,enabled:item.enabled===true,strings,contexts:contexts(item.contexts),manual:manualEntries(item.manual),pageRules:pageRules(item.pageRules)};
+ });
+}
 function variants(pack:Pack,text:string,role?:string):string[]{
  const correction=role?pack.manual?.contexts?.[role]:undefined;if(correction&&Object.hasOwn(correction,text))return [correction[text]];
  if(pack.manual&&Object.hasOwn(pack.manual.strings,text))return [pack.manual.strings[text]];
@@ -63,28 +74,33 @@ export class Catalog {
   private key(id:string,language:string){return JSON.stringify([id,language]);}
   get(id:string,language:string){return this.packs.get(this.key(id,language));}
   all(){return [...this.packs.values()];}
-  async load(){
+  private enqueue(action:()=>Promise<void>){const operation=this.pending.catch(()=>{}).then(action);this.pending=operation;return operation;}
+  load(){return this.enqueue(async()=>{
     const raw=await this.files.read('translations.json');
-    if(raw===undefined)return;
-    const data:unknown=JSON.parse(raw);
-    if(!Array.isArray(data))throw new Error('翻译词典格式损坏，原文件保留');
-    const next=new Map<string,Pack>();
-    for(const item of data as unknown[]){
-      if(!isRecord(item)||typeof item.pluginId!=='string'||typeof item.language!=='string'||typeof item.version!=='string'||typeof item.sourceHash!=='string'||typeof item.updatedAt!=='string'||!isRecord(item.strings))throw new Error('翻译词典格式损坏，原文件保留');
-      const strings=Object.fromEntries(Object.entries(item.strings).map(([source,value])=>[source,validateTranslation(source,value)]));
-      const pack:Pack={pluginId:item.pluginId,language:item.language,version:item.version,sourceHash:item.sourceHash,updatedAt:item.updatedAt,enabled:item.enabled===true,strings,contexts:contexts(item.contexts),manual:manualEntries(item.manual),pageRules:pageRules(item.pageRules)};next.set(this.key(pack.pluginId,pack.language),pack);
-    }
+    const packs=raw===undefined?[]:parsePacks(JSON.parse(raw));
+    this.packs=new Map(packs.map(pack=>[this.key(pack.pluginId,pack.language),pack]));
+  });}
+  private mutate(change:(next:Map<string,Pack>)=>void){return this.enqueue(async()=>{
+    const raw=await this.files.read('translations.json');
+    const latest=raw===undefined?[]:parsePacks(JSON.parse(raw));
+    // Do not silently replace externally changed dictionaries with a stale in-memory snapshot.
+    if(JSON.stringify(latest)!==JSON.stringify(this.all()))throw new Error('词典已被外部修改，请重新加载词典后重试');
+    const next=new Map(this.packs);change(next);
+    await this.files.write('translations.json',JSON.stringify([...next.values()],null,2));
     this.packs=next;
-  }
+  });}
   save(pack:Pack){
-    // Serialize commits and publish to memory only after the disk write succeeds.
-    const snapshot={...pack,strings:{...pack.strings},contexts:contexts(pack.contexts),manual:manualEntries(pack.manual),pageRules:pageRules(pack.pageRules)};
-    const operation=this.pending.catch(()=>{}).then(async()=>{
-      const next=new Map(this.packs);next.set(this.key(snapshot.pluginId,snapshot.language),snapshot);
-      await this.files.write('translations.json',JSON.stringify([...next.values()],null,2));
-      this.packs=next;
-    });this.pending=operation;return operation;
+    const snapshot=parsePacks([pack])[0];
+    return this.mutate(next=>{next.set(this.key(snapshot.pluginId,snapshot.language),snapshot);});
   }
+  /** Preserve existing packs (including manual corrections) on every import conflict. */
+  importMissing(packs:Pack[]){
+    const snapshots=parsePacks(packs);
+    return this.mutate(next=>{for(const pack of snapshots){const key=this.key(pack.pluginId,pack.language);if(!next.has(key))next.set(key,pack);}});
+  }
+  remove(id?:string,language?:string){return this.mutate(next=>{
+    for(const [key,pack]of next)if(id===undefined||pack.pluginId===id&&pack.language===language)next.delete(key);
+  });}
   lookup(text:string,language:string,pluginId:string|undefined,names:Set<string>,installed:Set<string>,role?:string):string|undefined{
     if(names.has(text))return;
     if(pluginId){

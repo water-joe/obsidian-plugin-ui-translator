@@ -24,6 +24,15 @@
 .ba-settings.ba-settings .ba-settings-intro .setting-item { padding: 0; border: 0; }
 .ba-settings-intro .setting-item-name { font-size: 22px; font-weight: 650; letter-spacing: -.025em; line-height: 1.4; }
 .ba-settings-intro p { margin: 5px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+/* One visible panel; switching tabs keeps form nodes and unsaved drafts intact. */
+.ba-settings-tabs { display: flex; flex-wrap: nowrap; gap: 4px; width: 100%; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; padding: 4px 0 10px; margin: 0 0 20px; border-bottom: 1px solid var(--background-modifier-border); }
+.ba-settings .ba-settings-tab { flex: 0 0 auto; padding: 7px 12px; height: auto; border: 1px solid transparent; border-radius: 6px; box-shadow: none; background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ba-settings .ba-settings-tab:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.ba-settings .ba-settings-tab[aria-selected=true] { background: var(--background-modifier-hover); border-color: var(--background-modifier-border); color: var(--text-normal); font-weight: 650; }
+.ba-settings .ba-settings-tab:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+.ba-settings-panels, .ba-settings-panel { min-width: 0; }
+.ba-settings-panel[hidden] { display: none !important; }
+.ba-settings-panel:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 3px; border-radius: 6px; }
 .ba-settings-status { padding: 0 14px; background: var(--background-secondary); border-radius: 8px; }
 .ba-general-settings { margin: 4px 0 24px; }
 .ba-general-settings > .ba-settings-note { margin: 0; }
@@ -52,13 +61,9 @@
 .ba-cli-guide > summary { cursor: pointer; width: fit-content; }
 .ba-cli-guide > summary:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 3px; border-radius: 3px; }
 .ba-cli-guide p { margin: 8px 0 0; overflow-wrap: anywhere; }
-.ba-settings-section > summary { display: flex; align-items: center; gap: 14px; padding: 20px 0 16px; cursor: pointer; list-style: none; user-select: none; }
-.ba-settings-section > summary::-webkit-details-marker { display: none; }
-.ba-settings-section > summary::after { content: ''; flex: none; width: 6px; height: 6px; margin-right: 5px; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); }
-.ba-settings-section[open] > summary::after { transform: rotate(45deg); }
-.ba-settings-section > summary:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 3px; border-radius: 4px; }
+.ba-section-header { display: flex; align-items: center; gap: 14px; padding: 20px 0 16px; }
 .ba-section-label { flex: 1; min-width: 0; }
-.ba-section-title { display: block; font-size: 15px; font-weight: 650; color: var(--text-normal); line-height: 1.5; }
+.ba-section-title { display: block; margin: 0; font-size: 15px; font-weight: 650; color: var(--text-normal); line-height: 1.5; }
 .ba-section-description { display: block; margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }
 .ba-section-body { padding: 0 0 20px; }
 .ba-section-body > .setting-item:first-child, .ba-service-form > .setting-item:first-child { border-top: 0; }
@@ -88,11 +93,13 @@
 .ba-settings.ba-settings .ba-plugin-row .ba-plugin-actions-source { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex-basis: 240px; width: 240px; }
 .ba-plugin-actions-source button { width: 100%; }
 .ba-plugin-actions-source button:last-child { grid-column: 2; }
-.ba-task-record { padding: 12px 0; border-bottom: 1px solid var(--background-modifier-border); overflow-wrap: anywhere; }
+.ba-task-record { margin: -4px 0 14px; padding: 10px 12px; border-inline-start: 2px solid var(--background-modifier-border); background: var(--background-primary); border-radius: 0 6px 6px 0; overflow-wrap: anywhere; }
+.ba-task-record[hidden] { display: none; }
+.ba-task-record > summary { cursor: pointer; font-size: 13px; line-height: 1.6; }
+.ba-task-record > summary:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 3px; border-radius: 3px; }
 .ba-task-record strong { font-size: 13px; }
 .ba-task-record p { margin: 4px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
 .ba-task-record[data-state=failed] strong, .ba-task-record[data-state=interrupted] strong { color: var(--text-error); }
-.ba-settings-section[data-section=tasks] > .ba-section-body { max-height: 440px; overflow: auto; }
 .ba-empty { margin: 0; padding: 24px 0; text-align: center; color: var(--text-muted); }
 /* Prompt editor: task header, editor, disclosure, advanced inspection, footer. */
 .modal.ba-prompt-modal { width: min(780px, calc(100vw - 40px)); }

@@ -4,6 +4,8 @@ import { sha256Hex } from './hash';
 export interface TranslationFiles {
   read(name: string): Promise<string | undefined>;
   write(name: string, data: string): Promise<void>;
+  list?():Promise<string[]>;
+  remove?(name:string):Promise<void>;
 }
 
 function desktopRuntime() {
@@ -39,6 +41,8 @@ export function desktopTranslationFiles(directory: string): TranslationFiles {
   const {fs, paths, randomUUID} = desktopRuntime();
   const root = paths.resolve(directory);
   return {
+    async list(){try{return (await fs.readdir(root,{withFileTypes:true})).filter(entry=>entry.isFile()).map(entry=>entry.name);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;return [];}},
+    remove(name){return queueWrite(desktopWrites,paths.join(root,name),()=>fs.rm(paths.join(root,name),{force:true}));},
     async read(name) {
       try { return await fs.readFile(paths.join(root, name), 'utf8'); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
@@ -67,6 +71,8 @@ export function mobileTranslationFiles(adapter: DataAdapter, directory: string):
   if (!queue) { queue = new Map(); mobileWrites.set(adapter, queue); }
   const writes = queue;
   return {
+    async list(){if(!await adapter.exists(directory))return [];return (await adapter.list(directory)).files.map(path=>path.slice(directory.length+1));},
+    remove(name){const path=directory+'/'+name;return queueWrite(writes,path,async()=>{if(await adapter.exists(path))await adapter.remove(path);});},
     async read(name) {
       const path = directory + '/' + name;
       if (await adapter.exists(path)) return adapter.read(path);

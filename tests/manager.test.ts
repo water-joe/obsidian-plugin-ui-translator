@@ -3,6 +3,9 @@ import {test,expect,vi} from 'vitest';
 import {resolve} from 'node:path';
 import {createRequire} from 'node:module';
 vi.mock('../src/translation-confirm',()=>({confirmLargeTranslation:vi.fn(async()=>true)}));
+vi.mock('../src/data-management-ui',async importOriginal=>({...await importOriginal<typeof import('../src/data-management-ui')>(),confirmDataAction:vi.fn(async()=>true),chooseDictionaryFile:vi.fn(async()=>undefined as string|undefined)}));
+import {confirmDataAction,chooseDictionaryFile} from '../src/data-management-ui';
+import {exportDictionaries} from '../src/data-management';
 vi.mock('../src/source-prompt',()=>({confirmSourcePrompt:vi.fn(async()=> 'APPROVED-PROMPT')}));
 vi.mock('../src/page-preview',()=>({confirmPageRequest:vi.fn(async()=> 'APPROVED-PAGE-PROMPT'),confirmPageDecisions:vi.fn(async()=>true)}));
 vi.mock('../src/page-target',async importOriginal=>({...await importOriginal<typeof import('../src/page-target')>(),choosePagePlugin:vi.fn(async()=> 'fixture')}));
@@ -25,6 +28,57 @@ vi.mock('obsidian',()=>({
 import Manager from '../src/manager';import {Menu,Notice,Platform,requestUrl,getLanguage} from 'obsidian';
 import * as localCli from '../src/local-cli';
 import {defaultProfile} from '../src/services';
+import {SettingsStore,desktopTranslationFiles} from '../src/storage';
+
+test('desktop migrates legacy dictionaries into data.json without changing or deleting the original file',async()=>{
+ const old=process.env.APPDATA;process.env.APPDATA=resolve('tests/artifacts','manager-desktop-migration-'+Date.now());
+ const identity='/manager-desktop-migration',legacy=new SettingsStore(identity),files=desktopTranslationFiles(legacy.directory);
+ const dictionary=JSON.stringify([{pluginId:'fixture',language:'ja',version:'1',sourceHash:'old',enabled:true,updatedAt:'now',strings:{Open:'開く'},manual:{strings:{Open:'手動'}}}]);await files.write('translations.json',dictionary);
+ const app:any={vault:{configDir:'.profile',adapter:{getBasePath:()=>identity,exists:async()=>false}},plugins:{manifests:{}},workspace:{on:()=>({}),onLayoutReady:()=>{},iterateAllLeaves:()=>{}}};let p=new Manager(app,{id:'multilingual-ui-translator'}as any);
+ try{
+  await p.onload();expect(app.savedData.translationData.packs[0].manual.strings.Open).toBe('手動');expect(await files.read('translations.json')).toBe(dictionary);expect(p.dataDirectory).toBe('.profile/plugins/multilingual-ui-translator');
+  await p.deleteTranslationData('dictionaries');expect(await files.read('translations.json')).toBe(dictionary);p.onunload();p=new Manager(app,{id:'multilingual-ui-translator'}as any);await p.onload();expect(p.catalog.all()).toEqual([]);expect(await files.read('translations.json')).toBe(dictionary);
+ }finally{p.onunload();if(old===undefined)delete process.env.APPDATA;else process.env.APPDATA=old;}
+});
+
+test('dictionary deletion restores original UI, preserves credentials and never reimports legacy dictionaries on restart',async()=>{
+ const f=await supplementFixture('manager-data-deletion','<button>Open panel</button>');let reload:Manager|undefined;
+ try{
+  await f.p.catalog.save({pluginId:'fixture',language:'简体中文',version:'1',sourceHash:'hash',enabled:true,updatedAt:'now',strings:{'Open panel':'打开面板'},manual:{strings:{'Open panel':'手动修正'}}});await f.p.setEnabled('fixture',true);expect(f.root.textContent).toBe('手动修正');
+  vi.mocked(confirmDataAction).mockResolvedValueOnce(false);await f.p.deleteTranslationData('dictionaries');expect(f.root.textContent).toBe('手动修正');
+  const profiles=structuredClone(f.app.savedData.profiles);await f.p.deleteTranslationData('dictionary','fixture','简体中文');expect(f.root.textContent).toBe('Open panel');expect(f.app.savedData.translationData.packs).toEqual([]);expect(f.app.savedData.profiles).toEqual(profiles);
+  f.p.onunload();reload=new Manager(f.app,{id:'multilingual-ui-translator'}as any);await reload.onload();expect(reload.catalog.all()).toEqual([]);expect(f.root.textContent).toBe('Open panel');expect(f.run).not.toHaveBeenCalled();expect(requestUrl).not.toHaveBeenCalled();
+ }finally{reload?.onunload();vi.mocked(confirmDataAction).mockResolvedValue(true);f.cleanup();}
+});
+test('dictionary import validates and previews before writing, cancellation leaves UI unchanged, and import keeps existing corrections',async()=>{
+ const f=await supplementFixture('manager-data-import','<button>Open panel</button>');
+ try{
+  const incoming={pluginId:'fixture',language:'简体中文',version:'1',sourceHash:'hash',enabled:true,updatedAt:'now',strings:{'Open panel':'打开面板'}};
+  vi.mocked(chooseDictionaryFile).mockResolvedValueOnce('not json');const before=JSON.stringify(f.app.savedData);await expect(f.p.importDictionaryData()).rejects.toThrow('JSON');expect(JSON.stringify(f.app.savedData)).toBe(before);
+  vi.mocked(chooseDictionaryFile).mockResolvedValueOnce(exportDictionaries([incoming]));vi.mocked(confirmDataAction).mockResolvedValueOnce(false);await f.p.importDictionaryData();expect(JSON.stringify(f.app.savedData)).toBe(before);
+  vi.mocked(chooseDictionaryFile).mockResolvedValueOnce(exportDictionaries([incoming]));await f.p.importDictionaryData();expect(f.root.textContent).toBe('打开面板');expect(confirmDataAction).toHaveBeenLastCalledWith(f.app,'确认导入词典',expect.stringContaining('新增 1 份词典'),expect.any(AbortSignal));
+  await f.p.saveManualCorrection('fixture','Open panel','action','我的修正');vi.mocked(chooseDictionaryFile).mockResolvedValueOnce(exportDictionaries([incoming]));await f.p.importDictionaryData();expect(f.root.textContent).toBe('我的修正');expect(f.run).not.toHaveBeenCalled();
+ }finally{vi.mocked(chooseDictionaryFile).mockResolvedValue(undefined);vi.mocked(confirmDataAction).mockResolvedValue(true);f.cleanup();}
+});
+test('external settings changes reload dictionaries offline and malformed synced dictionaries pause display without replacing files',async()=>{
+ const f=await supplementFixture('manager-external-data','<button>Open panel</button>');
+ try{
+  const incoming={pluginId:'fixture',language:'简体中文',version:'1',sourceHash:'hash',enabled:true,updatedAt:'now',strings:{'Open panel':'同步译文'}};
+  f.app.savedData.translationData.packs=[incoming];await f.p.onExternalSettingsChange();expect(f.root.textContent).toBe('同步译文');
+  f.app.savedData.translationData.packs=[];await f.p.onExternalSettingsChange();expect(f.root.textContent).toBe('Open panel');
+  f.app.savedData.translationData.packs=[incoming];await f.p.onExternalSettingsChange();expect(f.root.textContent).toBe('同步译文');
+  f.app.savedData.translationData={version:99,packs:'damaged'};const before=JSON.stringify(f.app.savedData);await f.p.onExternalSettingsChange();expect(f.root.textContent).toBe('Open panel');expect(JSON.stringify(f.app.savedData)).toBe(before);await expect(f.p.setEnabled('fixture',true)).rejects.toThrow('尚未正常加载');expect(requestUrl).not.toHaveBeenCalled();
+ }finally{f.cleanup();}
+});
+test('data management refuses to race a running translation, and unload cancels a pending confirmation',async()=>{
+ const f=await supplementFixture('manager-data-cancel');
+ try{
+  f.p.busyId='fixture';await expect(f.p.deleteTranslationData('all')).rejects.toThrow('当前任务');f.p.busyId='';
+  const before=JSON.stringify(f.app.savedData);let abort:AbortSignal|undefined;
+  vi.mocked(confirmDataAction).mockImplementationOnce(async(_app,_title,_description,signal)=>new Promise(resolve=>{abort=signal;signal.addEventListener('abort',()=>resolve(false),{once:true});}));
+  const action=f.p.deleteTranslationData('dictionaries');await vi.waitFor(()=>expect(abort).toBeDefined());f.p.onunload();await action;expect(abort!.aborted).toBe(true);expect(JSON.stringify(f.app.savedData)).toBe(before);
+ }finally{vi.mocked(confirmDataAction).mockResolvedValue(true);f.cleanup();}
+});
 
 async function supplementFixture(name:string,html='<h2>Page heading</h2><button>Runtime action</button><div class="setting-item-description">Runtime guidance</div>'){
  const old=process.env.APPDATA;process.env.APPDATA=resolve('tests/artifacts',name+'-'+Date.now());
@@ -364,20 +418,21 @@ test('mobile opens settings without a status bar and keeps completed translation
   await plugin.saveService('custom',{baseUrl:'https://example.invalid',model:'fixture',apiKey:'',plan:'free'});
   await expect(plugin.translatePlugin('fixture')).resolves.toEqual({total:1,translated:1});
   expect(root.textContent).toBe('打开');
-  expect(write.mock.calls.map(([path])=>path)).toEqual([dir+'/translation-tasks.json',expect.stringMatching(new RegExp('^'+dir+'/progress-')),dir+'/translations.json']);
+  expect(write.mock.calls.map(([path])=>path)).toEqual([dir+'/translation-tasks.json',expect.stringMatching(new RegExp('^'+dir+'/progress-'))]);
+  expect(app.savedData.translationData.packs[0].strings).toEqual({Open:'打开'});
+  expect(files.has(dir+'/translations.json')).toBe(false);
   expect(process.mock.calls.map(([path])=>path).filter(path=>!path.endsWith('translation-tasks.json'))).toEqual([expect.stringMatching(new RegExp('^'+dir+'/progress-'))]);
-  expect(plugin.taskHistory.all()[0]).toMatchObject({state:'success',counts:{total:1,completed:1}});
+  expect(plugin.taskHistory.all()[0]).toMatchObject({targetId:'fixture',state:'success',counts:{total:1,completed:1}});
   plugin.onunload();
   plugin=new Manager(app,manifest);await plugin.onload();
   expect(root.textContent).toBe('打开');
   await plugin.setEnabled('fixture',false);expect(root.textContent).toBe('Open');
   await plugin.setEnabled('fixture',true);expect(root.textContent).toBe('打开');
   expect(request).toHaveBeenCalledTimes(1);
-  const catalog=dir+'/translations.json';
-  process.mockRejectedValueOnce(new Error('write failed'));
+  vi.spyOn(plugin,'saveData').mockRejectedValueOnce(new Error('write failed'));
   await expect(plugin.setEnabled('fixture',false)).rejects.toThrow('write failed');
   expect(root.textContent).toBe('打开');
-  expect(JSON.parse(files.get(catalog)!)[0].enabled).toBe(true);
+  expect(app.savedData.translationData.packs[0].enabled).toBe(true);
   expect(files.get(target)).toBe('x.setName("Open");');
  }finally{plugin.onunload();root.remove();Object.assign(Platform,platform);request.mockReset();}
 });
@@ -466,7 +521,7 @@ test('role-aware translation and numeric templates persist, scope owned views, a
  const owned=document.createElement('div');owned.className='workspace-leaf-content';owned.dataset.type='fixture-view';owned.innerHTML='<button>Open</button>';
  const unknown=owned.cloneNode(true)as HTMLElement;document.body.append(owned,unknown);
  const instance={};const read=vi.fn().mockResolvedValue('x.setName("Open");x.setDesc(`Found ${count} results`);');
- const app:any={vault:{configDir:'.obsidian',adapter:{getBasePath:()=>'/fixture-context',read}},plugins:{plugins:{fixture:instance},manifests:{fixture:{id:'fixture',name:'Fixture Plugin',version:'1'},other:{id:'other',name:'Other Plugin',version:'1'}}},setting:{activeTab:{id:'fixture',containerEl:root}},workspace:{containerEl:document.body,on:()=>({}),onLayoutReady:(f:()=>void)=>f(),iterateAllLeaves:(f:(leaf:any)=>void)=>{f({view:{containerEl:owned,plugin:instance}});f({view:{containerEl:unknown}});}}};
+ const app:any={vault:{configDir:'.obsidian',adapter:{getBasePath:()=>'/fixture-context',exists:async()=>false,read}},plugins:{plugins:{fixture:instance},manifests:{fixture:{id:'fixture',name:'Fixture Plugin',version:'1'},other:{id:'other',name:'Other Plugin',version:'1'}}},setting:{activeTab:{id:'fixture',containerEl:root}},workspace:{containerEl:document.body,on:()=>({}),onLayoutReady:(f:()=>void)=>f(),iterateAllLeaves:(f:(leaf:any)=>void)=>{f({view:{containerEl:owned,plugin:instance}});f({view:{containerEl:unknown}});}}};
  vi.mocked(requestUrl).mockReset();
  vi.mocked(requestUrl).mockImplementation((async(args:any)=>{
   const items=JSON.parse(JSON.parse(args.body).messages[1].content);
@@ -475,6 +530,7 @@ test('role-aware translation and numeric templates persist, scope owned views, a
  let p=new Manager(app,{id:'bilingual-assistant'}as any);
  try{
   await p.onload();await p.saveService('custom',{baseUrl:'https://example.invalid',model:'test',apiKey:'',plan:'free'});
+  expect(app.savedData.translationData).toEqual({version:1,packs:[]});
   await p.catalog.save({pluginId:'other',version:'1',sourceHash:'test',language:'简体中文',enabled:true,updatedAt:'now',strings:{Open:'展开'}});
   expect(await p.translatePlugin('fixture')).toEqual({total:3,translated:3});
   expect(root.querySelector('button')!.textContent).toBe('打开');expect(root.querySelector('.setting-item-description')!.textContent).toBe('开启状态');
@@ -498,7 +554,7 @@ test.each(['chinese-ui-translator','bilingual-assistant'])('renamed mobile plugi
  let p=new Manager(app,{id:'multilingual-ui-translator'}as any);const before=vi.mocked(requestUrl).mock.calls.length;
  try{
   await p.onload();expect(p.preferences.targetLanguage).toBe('ja');expect(p.preferences.profiles.custom!.model).toBe('saved');
-  expect(p.catalog.get('fixture','ja')!.strings.Open).toBe('開く');expect(files.get(dir+'multilingual-ui-translator/translations.json')).toBe(dictionary);
+  expect(p.catalog.get('fixture','ja')!.strings.Open).toBe('開く');expect(app.savedData.translationData.packs[0].strings.Open).toBe('開く');expect(files.has(dir+'multilingual-ui-translator/translations.json')).toBe(false);
   expect(files.get(dir+oldId+'/data.json')).toBe(oldData);expect(files.get(dir+oldId+'/translations.json')).toBe(dictionary);
   app.savedData.targetLanguage='fr';p.onunload();p=new Manager(app,{id:'multilingual-ui-translator'}as any);await p.onload();expect(p.preferences.targetLanguage).toBe('fr');
   expect(requestUrl).toHaveBeenCalledTimes(before);
@@ -521,11 +577,12 @@ test('one-click persists translations; reopen, reload and incremental scan make 
  const root=document.createElement('div');root.innerHTML='<h2>Fixture Plugin</h2><div class="setting-item-name">Enable feature</div>';document.body.append(root);
  const source='new Setting(el).setName("Enable feature"); const name="Fixture Plugin";';
  const read=vi.fn().mockResolvedValue(source),write=vi.fn(()=>{throw new Error('Must not write plugin or notes');});
- const app:any={vault:{configDir:'.obsidian',adapter:{getBasePath:()=>'/fixture-manager',read,write}},plugins:{manifests:{fixture:{id:'fixture',name:'Fixture Plugin',version:'1',dir:'.obsidian/plugins/fixture'}}},setting:{activeTab:{id:'fixture',containerEl:root}},workspace:{containerEl:document.body,on:()=>({}),onLayoutReady:(f:(...args: any[]) => any)=>f(),iterateAllLeaves:()=>{}}};
+ const app:any={vault:{configDir:'.obsidian',adapter:{getBasePath:()=>'/fixture-manager',exists:async()=>false,read,write}},plugins:{manifests:{fixture:{id:'fixture',name:'Fixture Plugin',version:'1',dir:'.obsidian/plugins/fixture'}}},setting:{activeTab:{id:'fixture',containerEl:root}},workspace:{containerEl:document.body,on:()=>({}),onLayoutReady:(f:(...args: any[]) => any)=>f(),iterateAllLeaves:()=>{}}};
  vi.mocked(requestUrl).mockImplementation((async(args:any)=>{const body=JSON.parse(args.body);const items=JSON.parse(body.messages[1].content);return{status:200,json:{choices:[{message:{content:JSON.stringify(Object.fromEntries(items.map((i:any)=>[i.id,'启用功能'])))}}]}};})as any);
  let p=new Manager(app,{id:'bilingual-assistant'}as any);
  try{
   await p.onload();await p.saveService('custom',{baseUrl:'https://example.invalid',model:'test',apiKey:'',plan:'free'});
+  expect(app.savedData.translationData).toEqual({version:1,packs:[]});
   expect(requestUrl).not.toHaveBeenCalled();expect(root.textContent).toContain('Enable feature');
   expect(await p.translatePlugin('fixture')).toEqual({total:1,translated:1});expect(root.textContent).toContain('启用功能');expect(root.querySelector('h2')!.textContent).toBe('Fixture Plugin');
   const calls=vi.mocked(requestUrl).mock.calls.length;p.onunload();expect(root.textContent).toContain('Enable feature');

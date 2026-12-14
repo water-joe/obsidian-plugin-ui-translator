@@ -18,7 +18,7 @@ const result=await build({
   target: ['es2022', 'safari15.6', 'chrome100'],
   metafile: true,
   banner: {js: `/*! ${manifest.name}\n${license}\nBundled Acorn (https://github.com/acornjs/acorn):\n${acornLicense}\nBundled @noble/hashes (https://github.com/paulmillr/noble-hashes):\n${hashesLicense}\nBundled smol-toml (https://github.com/squirrelchat/smol-toml):\n${tomlLicense}*/`},
-  external: ['obsidian', 'node:child_process', 'node:fs/promises', 'node:path', 'node:os', 'node:crypto', '@electron/remote'],
+  external: ['obsidian', 'node:child_process', 'node:fs/promises', 'node:path', 'node:os', 'node:crypto', 'electron', '@electron/remote'],
   outfile: `${output}/main.js`
 });
 await writeFile('dist/build-meta.json',JSON.stringify(result.metafile,null,2)+'\n');

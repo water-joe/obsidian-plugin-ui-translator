@@ -4,9 +4,9 @@
 
 Translate Obsidian plugin interfaces and current-theme Style Settings labels, then reuse saved dictionaries offline. **This plugin does not translate note bodies or rewrite plugin or theme source files.**
 
-> **Releases and installation:** the current version is `0.5.3`, with plugin ID `multilingual-ui-translator`. [Source on GitHub](https://github.com/water-joe/obsidian-plugin-ui-translator) · [Release downloads](https://github.com/water-joe/obsidian-plugin-ui-translator/releases). [Community listing](https://community.obsidian.md/plugins/multilingual-ui-translator) is public; client search and installation have not been verified. Manual installation remains available below. A GitHub release does not establish community review approval.
+> **Releases and installation:** the current version is `0.5.4`, with plugin ID `multilingual-ui-translator`. [Source on GitHub](https://github.com/water-joe/obsidian-plugin-ui-translator) · [Release downloads](https://github.com/water-joe/obsidian-plugin-ui-translator/releases). [Community listing](https://community.obsidian.md/plugins/multilingual-ui-translator) is public; client search and installation have not been verified. Manual installation remains available below. A GitHub release does not establish community review approval.
 
-**Version 0.5.3, same plugin ID:** the display name is **UI Translator**, replacing earlier names **Multilingual UI Translator** and **Plugin UI Translator**. The plugin ID, installation directory, settings and dictionaries are unchanged. The community-directory maintainer has reported updating the entry and requested this version above the previously recorded `0.5.2`; client installation and updates still need verification. There is no need to recreate the repository or change the ID.
+**Upgrade to 0.5.4** Back up dictionaries and data.json before migration. Original files are retained.
 
 ## Features
 
@@ -21,7 +21,7 @@ Translate Obsidian plugin interfaces and current-theme Style Settings labels, th
 
 Requires **Obsidian 1.11.5 or newer**. Installation is currently manual and does not depend on community-directory inclusion.
 
-1. Use a trusted release package, or build locally using the [development](#development) instructions below. The build places installation files in `dist/multilingual-ui-translator/` and creates `dist/multilingual-ui-translator-0.5.3.zip`.
+1. Use a trusted release package, or build locally using the [development](#development) instructions below. The build places installation files in `dist/multilingual-ui-translator/` and creates `dist/multilingual-ui-translator-0.5.4.zip`.
 2. Copy the three files into your vault configuration directory (normally `.obsidian`), preserving the following structure. When using the ZIP, extract its `multilingual-ui-translator/` folder into `plugins/`; do not nest another folder with the same name.
 
    ```text
@@ -62,8 +62,9 @@ Complete source can contain sensitive constants, and dynamic descriptions may co
 
 API credentials are managed through **Obsidian SecretStorage**, with credential names stored in settings. Unlinking does not delete shared secrets. See [privacy and storage](privacy.md) (Chinese) for legacy migration cautions.
 
-- **Desktop:** dictionaries and progress live outside the vault under `ObsidianBilingualAssistant/<vault-path-hash>/`, using `%APPDATA%` on Windows and `~/.config` on other desktops.
-- **Mobile:** files use `plugins/multilingual-ui-translator/` within the current vault configuration. Desktop dictionaries do not automatically sync to phones. Sync tools may sync the mobile directory; configure service credentials on each device.
+- **Dictionaries:** dictionaries, manual corrections and page rules are stored in this plugin's `data.json` on desktop and mobile. Enable community plugin settings sync on every device and use the same configuration folder. This is not a built-in cloud service or a guarantee of conflict-free offline editing. The published `0.5.3` assets still use the previous layout.
+- **Tasks/checkpoints:** remain outside the vault on desktop under `ObsidianBilingualAssistant/<vault-path-hash>/` (`%APPDATA%` on Windows, `~/.config` elsewhere), and in the plugin folder on mobile. They are excluded from shared `data.json`, but other tools may sync mobile files. Configure credentials separately on every device.
+- **Data management:** export all languages to `UI Translator exports/` in your vault, import after validation and confirmation (existing plugin/language dictionaries are skipped), copy paths, open folders on desktop, reload synced settings, or delete selected data after confirmation. Legacy backups are preserved. Exported dictionary text can be private; service settings and secrets are excluded.
 
 ## Compatibility and limitations
 

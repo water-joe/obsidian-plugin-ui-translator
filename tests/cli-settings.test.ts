@@ -46,6 +46,54 @@ function row(el:HTMLElement,name:string){const r=[...el.querySelectorAll<HTMLEle
 function change(el:HTMLElement,value:string){(el as HTMLInputElement).value=value;el.dispatchEvent(new Event('change'));}
 function button(el:HTMLElement,text:string){const b=[...el.querySelectorAll('button')].find(b=>b.textContent===text);if(!b)throw new Error('Missing button '+text);return b;}
 
+test('horizontal settings tabs show one panel, group theme with plugins and keep the selected tab on refresh',async()=>{
+ const {app,el}=await fixture();const tabs=()=>[...el.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+ const visible=()=>[...el.querySelectorAll<HTMLElement>('[role="tabpanel"]')].filter(panel=>!panel.hidden).map(panel=>panel.dataset.panel);
+ expect(tabs().map(tab=>tab.textContent)).toEqual(['插件翻译','翻译服务','数据管理','使用说明']);expect(visible()).toEqual(['plugins']);
+ expect(el.querySelector('[data-section="theme"]')!.closest('[role="tabpanel"]')!.getAttribute('data-panel')).toBe('plugins');
+ for(const tab of tabs()){tab.click();const panel=el.querySelector<HTMLElement>('#'+tab.getAttribute('aria-controls'))!;expect(panel.hidden).toBe(false);expect(panel.getAttribute('aria-labelledby')).toBe(tab.id);expect(visible()).toEqual([panel.dataset.panel]);expect(tab.getAttribute('aria-selected')).toBe('true');expect(tabs().filter(button=>button.tabIndex===0)).toEqual([tab]);}
+ app.tab.display();expect(visible()).toEqual(['help']);
+ vi.mocked(getLanguage).mockReturnValue('en');app.tab.display();expect(tabs()[0].textContent).toBe('Plugin translation');expect(el.querySelector('[role="tablist"]')!.getAttribute('aria-label')).toBe('Settings sections');expect(visible()).toEqual(['help']);expect(requestUrl).not.toHaveBeenCalled();
+});
+test('plugin homepage starts with global display and target language controls before plugin and theme sections',async()=>{
+ const {app,el}=await fixture();const panel=el.querySelector<HTMLElement>('[data-panel="plugins"]')!;
+ expect(panel.hidden).toBe(false);expect(el.querySelector('[data-panel="basic"]')).toBeNull();
+ expect([...panel.children].map(child=>child.className)).toEqual(['ba-settings-status','ba-general-settings','ba-settings-section','ba-settings-section']);
+ const toggle=row(el,'显示已保存的译文'),language=row(el,'目标语言');
+ expect(toggle.closest('[role="tabpanel"]')).toBe(panel);expect(language.closest('[role="tabpanel"]')).toBe(panel);
+ expect(toggle.dataset.desc).toBe('影响全部插件和主题；关闭只恢复原文，不删除任何语言的词典。');
+ expect([...panel.querySelectorAll<HTMLElement>('.setting-item')].slice(0,2)).toEqual([toggle,language]);
+ expect([...panel.querySelectorAll<HTMLElement>('[data-section]')].map(section=>section.dataset.section)).toEqual(['plugins','theme']);
+ vi.mocked(getLanguage).mockReturnValue('en');app.tab.display();
+ expect(row(el,'Show saved translations').dataset.desc).toBe('Applies to all plugins and themes. Turning this off restores original text without deleting dictionaries for any language.');
+ expect(row(el,'Target language').closest('[role="tabpanel"]')!.getAttribute('data-panel')).toBe('plugins');
+ expect(app.vault.adapter.read).not.toHaveBeenCalled();expect(requestUrl).not.toHaveBeenCalled();
+});
+test('settings tabs support arrow keys, Home and End with focus following the selected panel',async()=>{
+ const {el}=await fixture();document.body.append(el);
+ try{
+  const tabs=[...el.querySelectorAll<HTMLButtonElement>('[role="tab"]')];const key=(tab:HTMLButtonElement,value:string)=>tab.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true}));
+  tabs[0].focus();key(tabs[0],'ArrowLeft');expect(document.activeElement).toBe(tabs[3]);expect(tabs[3].getAttribute('aria-selected')).toBe('true');
+  key(tabs[3],'ArrowRight');expect(document.activeElement).toBe(tabs[0]);key(tabs[0],'End');expect(document.activeElement).toBe(tabs[3]);key(tabs[3],'Home');expect(document.activeElement).toBe(tabs[0]);
+  expect(el.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1);
+ }finally{el.remove();}
+});
+test('switching settings tabs preserves service input nodes and unsaved drafts without saving or requesting',async()=>{
+ const {p,app,el}=await fixture();const tabs=()=>[...el.querySelectorAll<HTMLButtonElement>('[role="tab"]')];tabs()[1].click();
+ change(row(el,'翻译服务').querySelector('select')!,'custom');const input=row(el,'服务地址').querySelector('input')!;change(input,'https://example.invalid/draft');change(row(el,'模型').querySelector('input')!,'unsaved-model');const before=JSON.stringify(app.savedData);
+ tabs()[0].click();tabs()[2].click();tabs()[1].click();expect(row(el,'服务地址').querySelector('input')).toBe(input);expect(input.value).toBe('https://example.invalid/draft');expect(JSON.stringify(app.savedData)).toBe(before);expect(p.preferences.serviceId).toBe('deepseek');
+ app.tab.display();expect(el.querySelector<HTMLElement>('[data-panel="service"]')!.hidden).toBe(false);expect(row(el,'服务地址').querySelector('input')!.value).toBe('https://example.invalid/draft');expect(row(el,'模型').querySelector('input')!.value).toBe('unsaved-model');expect(requestUrl).not.toHaveBeenCalled();
+});
+
+test('data management exposes paths and guarded actions in Chinese and English, with no native folder button on mobile',async()=>{
+ const {p,app,el}=await fixture();let section=el.querySelector('[data-section="data"]')!;
+ expect(section.textContent).toContain('data.json');expect(section.textContent).toContain('复制路径');expect(section.querySelectorAll('button').length).toBeGreaterThan(5);expect(button(section as HTMLElement,'打开文件夹')).toBeTruthy();
+ expect(section.querySelector('select')!.value).toBe('history');
+ p.busyId='fixture';app.tab.display();section=el.querySelector('[data-section="data"]')!;expect(button(section as HTMLElement,'删除数据…').disabled).toBe(true);expect(button(section as HTMLElement,'导入词典').disabled).toBe(true);p.busyId='';
+ vi.mocked(getLanguage).mockReturnValue('en');app.tab.display();section=el.querySelector('[data-section="data"]')!;expect(section.textContent).toContain('Data management');expect(button(section as HTMLElement,'Export dictionaries')).toBeTruthy();
+ const original={...Platform};try{Platform.isMobile=true;Platform.isDesktopApp=false;app.tab.display();section=el.querySelector('[data-section="data"]')!;expect(section.textContent).not.toContain('Open folder');expect(section.textContent).toContain('Copy path');}finally{Object.assign(Platform,original);}
+});
+
 test('HTTP timeout input validates before saving and survives reload without requests',async()=>{
  const {p,app,el}=await fixture();
  change(row(el,'翻译服务').querySelector('select')!,'custom');change(row(el,'服务地址').querySelector('input')!,'https://example.invalid');change(row(el,'模型').querySelector('input')!,'fixture');
@@ -55,13 +103,52 @@ test('HTTP timeout input validates before saving and survives reload without req
  const reload=new Manager(app,{id:'multilingual-ui-translator'}as any);managers.push(reload);await reload.onload();expect(reload.preferences.profiles.custom!.timeoutSeconds).toBe(90);expect(requestUrl).not.toHaveBeenCalled();
 });
 
-test('recent task results remain visible after completion, reopening settings and switching UI language',async()=>{
- const {p,app,el}=await fixture();
- const task=await p.taskHistory.start('labels','Fixture plugin','ja');await p.taskHistory.checkpoint(task,{total:100,completed:36,reused:24,translated:12});await p.taskHistory.finish(task,'failed',new Error('请求超时，请稍后重试'));
- app.tab.display();let record=el.querySelector('.ba-task-record')!;expect(record.getAttribute('data-state')).toBe('failed');expect(record.textContent).toContain('已保存进度 36/100 条');expect(record.textContent).toContain('剩余 64 条');expect(record.textContent).toContain('请求超时');
+test('latest plugin result appears below its row, survives reopening and localizes without a task tab',async()=>{
+ const {p,app,el}=await fixture({manifests:{fixture:{id:'fixture',name:'Fixture plugin',version:'1'}}});
+ const task=await p.taskHistory.start('labels','Fixture plugin',p.settings.language,'fixture');await p.taskHistory.checkpoint(task,{total:100,completed:36,reused:24,translated:12});await p.taskHistory.finish(task,'failed',new Error('请求超时，请稍后重试'));
+ app.tab.display();let record=el.querySelector<HTMLElement>('.ba-task-record')!;expect(record.hidden).toBe(false);expect(record.previousElementSibling).toBe(row(el,'Fixture plugin'));expect(record.getAttribute('data-state')).toBe('failed');expect(record.textContent).toContain('已保存进度 36/100 条');expect(record.textContent).toContain('剩余 64 条');expect(record.textContent).toContain('请求超时');expect(el.querySelector('[data-panel="tasks"]')).toBeNull();
  app.tab.display();expect(el.querySelector('.ba-task-record')!.textContent).toContain('Fixture plugin');
- vi.mocked(getLanguage).mockReturnValue('en');app.tab.display();record=el.querySelector('.ba-task-record')!;expect(record.textContent).toContain('Failed');expect(record.textContent).toContain('Saved progress 36/100');expect(record.textContent).toContain('timed out');
+ vi.mocked(getLanguage).mockReturnValue('en');app.tab.display();record=el.querySelector<HTMLElement>('.ba-task-record')!;expect(record.textContent).toContain('Failed');expect(record.textContent).toContain('Saved progress 36/100');expect(record.textContent).toContain('timed out');
  expect(requestUrl).not.toHaveBeenCalled();
+});
+test('task details default to collapsed for finished states, keep manual expansion during updates and collapse on reopening',async()=>{
+ const {p,app,el}=await fixture({manifests:{fixture:{id:'fixture',name:'Fixture',version:'1'}}});
+ for(const state of ['success','failed','cancelled'] as const){
+  const task=await p.taskHistory.start('source','Fixture',p.settings.language,'fixture');await p.taskHistory.finish(task,state);app.tab.display();
+  const record=el.querySelector<HTMLDetailsElement>('.ba-task-record')!;expect(record.tagName).toBe('DETAILS');expect(record.open).toBe(false);expect(record.querySelector('summary')!.textContent).toContain('Fixture');
+  record.open=true;app.tab.refreshTaskSettings();expect(record.open).toBe(true);app.tab.display();expect(el.querySelector<HTMLDetailsElement>('.ba-task-record')!.open).toBe(false);
+ }
+});
+test('running details expose cancellation and automatically collapse after completion',async()=>{
+ const {p,app,el}=await fixture({manifests:{fixture:{id:'fixture',name:'Fixture',version:'1'}}});const task=await p.taskHistory.start('source','Fixture',p.settings.language,'fixture');p.busyId='fixture';app.tab.display();
+ const record=el.querySelector<HTMLDetailsElement>('.ba-task-record')!;expect(record.open).toBe(true);expect(button(record,'取消')).toBeTruthy();record.open=false;app.tab.refreshTaskSettings();expect(record.open).toBe(false);
+ await p.taskHistory.finish(task,'success');p.busyId='';app.tab.refreshTaskSettings();expect(record.open).toBe(false);expect(record.querySelector('button')).toBeNull();expect(record.querySelector('summary')!.textContent).toContain('已完成');
+});
+test('inline task progress refreshes and cancels in place without rebuilding unsaved service inputs',async()=>{
+ const {p,app,el}=await fixture({manifests:{fixture:{id:'fixture',name:'Fixture',version:'1'}}});
+ await p.taskHistory.start('source','Fixture',p.settings.language,'fixture');p.busyId='fixture';p.progress='正在准备 Prompt（不调用模型）…';app.tab.display();
+ const record=el.querySelector<HTMLElement>('.ba-task-record')!,input=row(el,'模型').querySelector('input')!,cancel=vi.spyOn(p,'cancel');
+ expect(record.textContent).toContain('正在准备 Prompt');expect(button(record,'取消')).toBeTruthy();p.progress='CLI 正在审查本地结果并结合源码查漏、修正…';app.tab.refreshTaskSettings();
+ expect(el.querySelector('.ba-task-record')).toBe(record);expect(record.textContent).toContain('CLI 正在审查');expect(row(el,'模型').querySelector('input')).toBe(input);button(record,'取消').click();expect(cancel).toHaveBeenCalledOnce();
+ expect(requestUrl).not.toHaveBeenCalled();
+});
+test('inline results isolate target ids and languages, showing only the latest task even after a rename',async()=>{
+ const {p,app,el}=await fixture({manifests:{first:{id:'first',name:'Same name',version:'1'},second:{id:'second',name:'Same name',version:'1'}}});
+ const old=await p.taskHistory.start('source','Old name',p.settings.language,'first');old.processed=3;await p.taskHistory.finish(old,'success');
+ const recent=await p.taskHistory.start('source','Old name',p.settings.language,'first');recent.processed=7;await p.taskHistory.finish(recent,'success');
+ await p.taskHistory.start('source','Same name','ja','first');app.tab.display();
+ const records=[...el.querySelectorAll<HTMLElement>('.ba-task-record')];expect(records[0].hidden).toBe(false);expect(records[0].textContent).toContain('本次新增或修正 7 条');expect(records[0].textContent).not.toContain('本次新增或修正 3 条');expect(records[1].hidden).toBe(true);
+ expect(p.taskHistory.all()).toHaveLength(3);expect(requestUrl).not.toHaveBeenCalled();
+});
+test('legacy name-only results remain usable for unique plugins but not ambiguous names or themes',async()=>{
+ const {p,app,el}=await fixture({manifests:{first:{id:'first',name:'Same name',version:'1'},second:{id:'second',name:'Same name',version:'1'},unique:{id:'unique',name:'Unique',version:'1'}}});
+ await p.taskHistory.start('source','Same name',p.settings.language);const legacy=await p.taskHistory.start('labels','Unique',p.settings.language);await p.taskHistory.finish(legacy,'cancelled');await p.taskHistory.start('theme','Unique',p.settings.language);
+ app.tab.display();const visible=[...el.querySelectorAll<HTMLElement>('.ba-task-record')].filter(record=>!record.hidden);expect(visible).toHaveLength(1);expect(visible[0].dataset.targetId).toBe('unique');expect(visible[0].dataset.state).toBe('cancelled');
+});
+test('theme results stay under the current theme and completed counts do not show a resume warning',async()=>{
+ const {p,app,el}=await fixture({theme:'Fixture',styleSettings:true,source:themeSource});await vi.waitFor(()=>expect(el.querySelector<HTMLElement>('[data-section="theme"]')!.hidden).toBe(false));
+ const task=await p.taskHistory.start('theme','Fixture',p.settings.language);await p.taskHistory.checkpoint(task,{total:10,completed:10,reused:3,translated:7});await p.taskHistory.finish(task,'success');app.tab.display();
+ const section=el.querySelector('[data-section="theme"]')!,record=section.querySelector<HTMLElement>('.ba-task-record')!;expect(record.hidden).toBe(false);expect(record.textContent).toContain('已完成 10/10 条；本次新增翻译 7 条');expect(record.textContent).not.toContain('任务成功后才提交');
 });
 
 test('plugin browsing and search use manifests only, never read bundles or hide plugins by language',async()=>{

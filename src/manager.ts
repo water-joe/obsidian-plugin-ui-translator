@@ -4,7 +4,10 @@ import {savePreferences,resolveProfile} from './secrets';
 import {Plugin,PluginSettingTab,Setting,Notice,SecretComponent,getLanguage,requireApiVersion,Platform,FileSystemAdapter,normalizePath,type PluginManifest,type SettingDefinitionItem} from 'obsidian';
 import {sha256Hex} from './hash';
 import {Engine,type Config,type Transport} from './core';
-import {SettingsStore,desktopTranslationFiles,mobileTranslationFiles,migratingTranslationFiles,type TranslationFiles} from './storage';
+import {SettingsStore,desktopTranslationFiles,mobileTranslationFiles,type TranslationFiles} from './storage';
+import {VaultDataStore} from './vault-data';
+import {managedLocalFiles,exportDictionaries,parseDictionaryImport,importSummary} from './data-management';
+import {confirmDataAction,downloadDictionary,chooseDictionaryFile,type DataDeletion} from './data-management-ui';
 import {Catalog,effectiveEntries,dictionarySize,type Pack} from './catalog';
 import {editDictionary,type DictionaryRow} from './dictionary-editor';
 import {extractLabels} from './scanner';
@@ -47,6 +50,11 @@ function progressText(counts:TaskCounts,theme=false){
 export default class TranslationManager extends Plugin {
  settings:Settings={...defaults};catalog!:Catalog;taskHistory!:TaskHistory;
  private files!:TranslationFiles;
+ private dataStore!:VaultDataStore;
+ private localData!:ReturnType<typeof managedLocalFiles>;
+ dataDirectory='';localDirectory='';
+ private externalPending=false;
+ private dataController?:AbortController;
  preferences:Preferences=preferenceDefaults();serviceBusy=false;private preferencesReady=false;
  busyId='';progress='';private job?:AbortController;private closed=false;private stopped=false;
  private serviceJobs=new Set<AbortController>();
@@ -170,18 +178,22 @@ export default class TranslationManager extends Plugin {
   const {adapter,configDir}=this.app.vault;
   const desktop=Platform.isDesktopApp&&!Platform.isMobile;
   const legacy=desktop&&adapter instanceof FileSystemAdapter?new SettingsStore(adapter.getBasePath()):undefined;
-  const current=legacy?desktopTranslationFiles(legacy.directory):mobileTranslationFiles(adapter,normalizePath(this.manifest.dir||`${configDir}/plugins/${this.manifest.id}`));
-  this.files=legacy?current:migratingTranslationFiles(current,previousIds.map(id=>mobileTranslationFiles(adapter,normalizePath(`${configDir}/plugins/${id}`))));
-  this.catalog=new Catalog(this.files);this.themeUi=new ThemeUi(this.catalog,this.clock);
+  this.dataDirectory=normalizePath(this.manifest.dir||`${configDir}/plugins/${this.manifest.id}`);
+  const current=legacy?desktopTranslationFiles(legacy.directory):mobileTranslationFiles(adapter,this.dataDirectory);
+  const previous=previousIds.map(id=>mobileTranslationFiles(adapter,normalizePath(`${configDir}/plugins/${id}`)));
+  this.localDirectory=legacy?.directory??this.dataDirectory;
+  this.localData=managedLocalFiles(current,legacy?[]:previous);this.files=this.localData.files;
+  this.dataStore=new VaultDataStore(this);
+  this.catalog=new Catalog(this.dataStore.dictionaries());this.themeUi=new ThemeUi(this.catalog,this.clock);
   this.taskHistory=new TaskHistory(this.files);await this.taskHistory.load();
-  try{this.preferences=await loadPreferences(this,async()=>legacy?legacy.load():{},async()=>{
+  try{this.preferences=await loadPreferences(this.dataStore,async()=>legacy?legacy.load():{},async()=>{
    for(const id of previousIds){
     const oldPath=normalizePath(`${configDir}/plugins/${id}/data.json`);
     if(await adapter.exists(oldPath))return JSON.parse(await adapter.read(oldPath)) as unknown;
    }
    return null;
   },this.app.secretStorage);this.preferencesReady=true;this.syncSettings();}catch(e){new Notice(tr((e as Error).message));}
-  try{await this.catalog.load();this.catalogReady=true;}catch{new Notice(tr('翻译词典读取失败，已保留文件，暂停词典写入'));}
+  try{if(!this.preferencesReady)throw new Error('Preferences unavailable');await this.dataStore.migrateDictionaries(legacy?[current,mobileTranslationFiles(adapter,this.dataDirectory),...previous]:[current,...previous]);await this.catalog.load();this.catalogReady=true;}catch{new Notice(tr('翻译词典读取失败，已保留文件，暂停词典写入'));}
   // Migration deliberately disables the old automatic-network mode.
   this.settings.online=false;
   this.tab=new ManagerSettings(this);this.addSettingTab(this.tab);
@@ -201,6 +213,71 @@ export default class TranslationManager extends Plugin {
   // The main document anchors lifecycle tracking; every popout is registered separately.
   this.app.workspace.onLayoutReady(()=>{if(!this.stopped){this.watch(this.app.workspace.containerEl.ownerDocument);this.refresh();}});
  }
+ async onExternalSettingsChange(){
+  this.externalPending=true;this.job?.abort();await this.flushExternalChanges();
+ }
+ async flushExternalChanges(){
+  if(!this.externalPending||this.stopped||this.busyId||this.serviceBusy)return;
+  this.externalPending=false;
+  try{await this.reloadSharedData();}catch{new Notice(tr('同步数据读取失败，已保留文件并暂停译文，请检查后重新加载词典'));}
+ }
+ async reloadSharedData(){
+  if(this.stopped)throw new Error(tr('插件已卸载'));
+  if(this.busyId||this.serviceBusy)throw new Error(tr('请先等待当前任务完成'));
+  this.serviceBusy=true;
+  try{
+   const raw=await this.dataStore.loadData();
+   if(!raw||typeof raw!=='object'||!('schemaVersion' in raw))throw new Error(tr('插件配置格式不受支持，原文件保留'));
+   const preferences=await loadPreferences(this.dataStore,()=>Promise.resolve({}),undefined,this.app.secretStorage);
+   await this.catalog.load();if(this.stopped)return;
+   this.preferences=preferences;this.preferencesReady=true;this.catalogReady=true;this.syncSettings();this.stopSessions();
+  }catch(error){this.catalogReady=false;this.preferencesReady=false;this.stopSessions();throw error;}
+  finally{this.serviceBusy=false;if(!this.stopped){this.refresh();if(this.tab?.containerEl?.isConnected)this.tab.refreshSettings();}}
+ }
+ private async dataOperation(action:(signal:AbortSignal)=>Promise<void>){
+  if(this.stopped)throw new Error(tr('插件已卸载'));
+  if(this.busyId||this.serviceBusy||this.selectingPage)throw new Error(tr('请先等待当前任务完成'));
+  this.serviceBusy=true;const controller=new AbortController();this.dataController=controller;
+  try{await action(controller.signal);}finally{this.dataController=undefined;this.serviceBusy=false;if(!this.stopped){this.stopSessions();this.refresh();if(this.tab?.containerEl?.isConnected)this.tab.refreshSettings();}}
+ }
+ async exportDictionaryData(){
+  await this.dataOperation(async()=>{
+   if(!this.catalogReady)throw new Error(tr('词典尚未正常加载'));
+   const path=await downloadDictionary(this.app,exportDictionaries(this.catalog.all()));new Notice(tr`词典已导出：${path}`);
+  });
+ }
+ async importDictionaryData(){
+  await this.dataOperation(async signal=>{
+   if(!this.catalogReady)throw new Error(tr('词典尚未正常加载'));
+   const raw=await chooseDictionaryFile(this.app,signal);if(raw===undefined||signal.aborted)return;
+   const packs=parseDictionaryImport(raw),summary=importSummary(packs,this.catalog.all());
+   const description=tr`包含 ${summary.plugins} 个插件／主题、${summary.languages} 种语言、${summary.entries} 条词条。新增 ${summary.added} 份词典，跳过 ${summary.skipped} 份已有词典（不覆盖手动修正）。`;
+   if(!await confirmDataAction(this.app,tr('确认导入词典'),description,signal)||signal.aborted)return;
+   await this.catalog.importMissing(packs);new Notice(tr('词典导入完成，已有词典保持不变'));
+  });
+ }
+ async deleteTranslationData(kind:DataDeletion,id?:string,language?:string){
+  await this.dataOperation(async signal=>{
+   if((kind==='dictionary'||kind==='dictionaries'||kind==='all')&&!this.catalogReady)throw new Error(tr('词典尚未正常加载'));
+   if(kind==='dictionary'&&(!id||!language))throw new Error(tr('请先选择词典'));
+   const descriptions:Record<DataDeletion,string>={dictionary:tr`删除 ${id??''} 的 ${language??''} 词典及手动修正，并恢复原文。`,dictionaries:tr('删除当前库的所有语言词典及手动修正，并恢复原文。'),history:tr('仅清空当前库的任务记录，保留词典和续翻进度。'),progress:tr('仅清除当前库的续翻进度，保留词典和任务记录。'),all:tr('清空当前库的词典、手动修正、任务记录和续翻进度。设置、密钥、导出文件和旧备份不删除。多文件操作失败时可能仅部分清理，请检查后重试。')};
+   if(!await confirmDataAction(this.app,tr('确认删除数据'),descriptions[kind]+tr('此操作不可撤销，请先导出备份。旧兼容目录中的词典备份不会删除，也不会自动重新导入。'),signal)||signal.aborted)return;
+   if(kind==='dictionary')await this.catalog.remove(id,language);
+   if(kind==='dictionaries'||kind==='all')await this.catalog.remove();
+   if(kind==='history'||kind==='all')await this.taskHistory.clear();
+   if(kind==='progress'||kind==='all')await this.localData.clearProgress();
+   new Notice(tr('所选数据已清理'));
+  });
+ }
+ async openDataLocation(local=false){
+  if(!Platform.isDesktopApp||Platform.isMobile||!(this.app.vault.adapter instanceof FileSystemAdapter))throw new Error(tr('此设备不支持打开数据文件夹'));
+  const adapter=this.app.vault.adapter;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Native folder opening is an explicit desktop-only action.
+  const {shell}=require('electron') as {shell:{openPath(path:string):Promise<string>}};
+  const path=local?this.localDirectory:adapter.getBasePath()+'/'+this.dataDirectory;
+  if(await shell.openPath(path))throw new Error(tr('无法打开文件夹，请复制路径后手动打开'));
+ }
+ dataPath(local=false){const adapter=this.app.vault.adapter;return local?this.localDirectory:adapter instanceof FileSystemAdapter?adapter.getBasePath()+'/'+this.dataDirectory:this.dataDirectory;}
  private watchLifecycle(){
   const setting=this.host.setting;if(!setting)return;
   // Wrapper must preserve the host method's dynamic this while retaining its plugin owner.
@@ -237,6 +314,8 @@ export default class TranslationManager extends Plugin {
  private stopSessions(){this.themeUi?.stop();this.sessions.forEach(r=>r.session.stop());this.sessions.clear();}
  refresh(){
   if(this.stopped)return;
+  void this.flushExternalChanges();
+  if(!this.catalogReady){this.stopSessions();return;}
   const language=this.targetKey();if(language!==this.settings.language){this.rememberSettings();this.job?.abort();this.stopSessions();this.settings.language=language;}
   if(this.themeLoading!==this.currentThemeName())void this.loadTheme();
   this.rememberSettings();
@@ -288,6 +367,7 @@ export default class TranslationManager extends Plugin {
   this.updateStatus();
  }
  private updateStatus(){
+  void this.flushExternalChanges();
   if(!this.status)return;
   const last=this.taskHistory?.all()[0];
   this.status.textContent=this.busyId?tr('插件翻译：处理中'):last?tr`插件翻译：${tr(taskStates[last.state])}（点击查看）`:this.settings.uiEnabled?tr('插件翻译：已开启'):tr('插件翻译：已暂停');
@@ -302,7 +382,7 @@ export default class TranslationManager extends Plugin {
  private targetKey(){return languageKey(resolveLanguage(this.preferences.targetLanguage,this.appLanguage()));}
  async setTargetLanguage(value:LanguagePreference){if(this.busyId||this.serviceBusy)throw new Error(tr('请先等待当前任务完成'));await this.persist({...this.preferences,targetLanguage:value});this.stopSessions();this.refresh();}
  private syncSettings(){const p=profileFor(this.preferences);let endpoint='';try{endpoint=engineConfig(this.preferences.serviceId,p).endpoint;}catch{/* An incomplete draft has no usable endpoint yet. */}this.settings={...this.settings,uiEnabled:this.preferences.uiEnabled,apiKey:p.apiKey,endpoint,model:services[this.preferences.serviceId].kind==='ai'?p.model:this.preferences.serviceId,language:this.targetKey(),online:false};}
- private async persist(preferences:Preferences){if(!this.preferencesReady)throw new Error(tr('配置未成功读取，暂不覆盖原文件'));this.preferences=await savePreferences(this,preferences,this.app.secretStorage);this.syncSettings();}
+ private async persist(preferences:Preferences){if(!this.preferencesReady)throw new Error(tr('配置未成功读取，暂不覆盖原文件'));this.preferences=await savePreferences(this.dataStore,preferences,this.app.secretStorage);this.syncSettings();}
  async applySettings(settings:Settings){if(this.busyId||this.serviceBusy)throw new Error(tr('请先等待当前任务完成'));await this.persist({...this.preferences,uiEnabled:settings.uiEnabled});this.stopSessions();this.refresh();}
  async saveService(id:ServiceId,profile:ServiceProfile){if(this.busyId)throw new Error(tr('请先等待翻译完成'));const saved={...profile};if(id==='local-cli'){saved.cli={...(profile.cli??readCliOptions(undefined))};validateCli(saved.cli,saved.model);saved.apiKey='';delete saved.secretName;}else saved.timeoutSeconds=validateRequestTimeoutSeconds(profile.timeoutSeconds??DEFAULT_REQUEST_TIMEOUT_SECONDS);await this.persist({...this.preferences,serviceId:id,profiles:{...this.preferences.profiles,[id]:saved}});}
  async setCliMethod(value:CliTranslationMethod){
@@ -311,7 +391,7 @@ export default class TranslationManager extends Plugin {
  }
  async checkCli(options:CliOptions){if(this.stopped)throw new Error(tr('插件已卸载'));const controller=new AbortController();this.serviceJobs.add(controller);try{return await detectCli({...options},controller.signal);}finally{this.serviceJobs.delete(controller);}}
  cancelService(){this.serviceJobs.forEach(controller=>controller.abort());}
- async setEnabled(id:string,enabled:boolean){if(!this.catalogReady)throw new Error(tr('词典尚未正常加载'));if(this.busyId)throw new Error(tr('请先等待当前翻译完成'));const pack=this.catalog.get(id,this.settings.language);if(!pack)return;await this.catalog.save({...pack,enabled});this.stopSessions();this.refresh();}
+ async setEnabled(id:string,enabled:boolean){if(!this.catalogReady)throw new Error(tr('词典尚未正常加载'));if(this.busyId||this.serviceBusy)throw new Error(tr('请先等待当前翻译完成'));const pack=this.catalog.get(id,this.settings.language);if(!pack)return;await this.catalog.save({...pack,enabled});this.stopSessions();this.refresh();}
  cancel(){this.job?.abort();}
  private transport(language=this.settings.language,workspace='connection-test'):Transport{return serviceTransport(this.preferences.serviceId,resolveProfile(profileFor(this.preferences),this.app.secretStorage),language,workspace);}
  async fetchModels(id:ServiceId,profile:ServiceProfile){if(this.stopped)throw new Error(tr('插件已卸载'));profile=resolveProfile(profile,this.app.secretStorage);const controller=new AbortController();this.serviceJobs.add(controller);try{return await listServiceModels(id,profile,controller.signal);}finally{this.serviceJobs.delete(controller);}}
@@ -323,7 +403,7 @@ export default class TranslationManager extends Plugin {
   const name=this.currentThemeName();if(!name)throw new Error(tr('当前使用默认主题，无可翻译的主题设置'));
   const id=themeId(name),abort=new AbortController();this.job=abort;this.busyId=id;this.updateStatus();
   const report=(s:string)=>{this.progress=s;onProgress(s);this.tab?.refreshTaskSettings();};let engine:Engine|undefined;
-  const task=await this.taskHistory.start('theme',name,this.settings.language);
+  const task=await this.taskHistory.start('theme',name,this.settings.language,id);
   try{
    report(tr('正在读取当前主题配置…'));const theme=await this.readTheme();
    if(!theme.entries.length)throw new Error(tr('当前主题没有可翻译的 Style Settings 配置项'));
@@ -438,7 +518,7 @@ export default class TranslationManager extends Plugin {
   if(!this.settings.endpoint||!this.settings.model)throw new Error(tr('请先保存翻译服务地址和模型'));
   const config={...this.settings,...engineConfig(this.preferences.serviceId,resolveProfile(profileFor(this.preferences),this.app.secretStorage),this.settings.language),online:true,glossary:{...this.settings.glossary}};const language=config.language;const abort=new AbortController();this.job=abort;this.busyId=id;this.updateStatus();
   const report=(s:string)=>{this.progress=s;onProgress(s);this.tab?.refreshTaskSettings();};let engine:Engine|undefined;
-  const task=await this.taskHistory.start('labels',manifest.name,language);
+  const task=await this.taskHistory.start('labels',manifest.name,language,id);
   try{
    report(tr('正在扫描插件界面词条…'));
    const path=`${manifest.dir||`${this.app.vault.configDir}/plugins/${id}`}/main.js`;
@@ -504,7 +584,7 @@ export default class TranslationManager extends Plugin {
   const version=manifest.version,language=this.settings.language,profile=profileFor(this.preferences,'local-cli'),cli={...readCliOptions(profile.cli)};
   const abort=new AbortController();this.job=abort;this.busyId=id;this.updateStatus();
   const report=(text:string)=>{this.progress=text;onProgress(text);this.tab?.refreshTaskSettings();};
-  const task=await this.taskHistory.start(mode==='page'?'page':'source',manifest.name,language);
+  const task=await this.taskHistory.start(mode==='page'?'page':'source',manifest.name,language,id);
   const complete=async<T extends {total:number;translated:number;cancelled:boolean}>(result:T)=>{task.processed=result.translated;await this.finishTask(task,result.cancelled?'cancelled':'success');return result;};
   const check=()=>{if(abort.signal.aborted||this.stopped)throw new Error(tr('已取消翻译，已有词典保持不变'));};
   try{
@@ -545,10 +625,12 @@ export default class TranslationManager extends Plugin {
   }catch(error){await this.finishTask(task,abort.signal.aborted?'cancelled':'failed',error);report(this.progress);throw error;
   }finally{this.busyId='';this.job=undefined;this.updateStatus();if(!this.stopped&&this.host.setting?.activeTab?.id===this.manifest.id&&this.tab.containerEl?.isConnected)this.tab.refreshSettings();}
  }
- onunload(){this.stopped=true;this.interfaceMenu.stop();this.job?.abort();this.serviceJobs.forEach(c=>c.abort());this.serviceJobs.clear();this.timer?.();this.docs.forEach(o=>o.disconnect());this.docs.clear();this.targetListeners.forEach(remove=>remove());this.targetListeners.clear();this.lastTarget=undefined;this.recentPages.clear();this.stopSessions();this.hooks.forEach(f=>f());}
+ onunload(){this.stopped=true;this.dataController?.abort();this.interfaceMenu.stop();this.job?.abort();this.serviceJobs.forEach(c=>c.abort());this.serviceJobs.clear();this.timer?.();this.docs.forEach(o=>o.disconnect());this.docs.clear();this.targetListeners.forEach(remove=>remove());this.targetListeners.clear();this.lastTarget=undefined;this.recentPages.clear();this.stopSessions();this.hooks.forEach(f=>f());}
 }
 
 class ManagerSettings extends PluginSettingTab {
+ private static nextPanelId=0;
+ private activePanel='plugins';
  private opened=new Map<string,boolean>();
  private query='';
  private selected?:ServiceId;
@@ -558,8 +640,9 @@ class ManagerSettings extends PluginSettingTab {
  private actionRenderers:(()=>void)[]=[];
  private themeSource?:ThemeSource;
  private renderTheme?:()=>void;
- private renderTasks?:()=>void;
- refreshTaskSettings(){this.renderTasks?.();}
+ private renderPluginTasks?:()=>void;
+ private renderThemeTasks?:()=>void;
+ refreshTaskSettings(){this.renderPluginTasks?.();this.renderThemeTasks?.();}
  refreshThemeSettings(){if(this.themeSource!==this.manager.themeForTranslation())this.renderTheme?.();}
  private serviceDraftChanged(){return (this.selected??this.manager.preferences.serviceId)!==this.manager.preferences.serviceId;}
  private cliActive(){return this.manager.preferences.serviceId==='local-cli'&&!this.serviceDraftChanged();}
@@ -567,14 +650,42 @@ class ManagerSettings extends PluginSettingTab {
  private translationBlocked(){return !!this.manager.busyId||this.manager.serviceBusy||this.serviceDraftChanged()||this.manager.preferences.serviceId==='local-cli'&&(!Platform.isDesktopApp||Platform.isMobile);}
  private updateActions(){this.actionRenderers.forEach(render=>render());}
  constructor(private manager:TranslationManager){super(manager.app,manager);}
- private section(el:HTMLElement,id:string,title:string,description:string,initial=false){
-  const details=el.createEl('details',{cls:'ba-settings-section'});details.dataset.section=id;details.open=this.opened.get(id)??initial;
-  const summary=details.createEl('summary');const label=summary.createSpan({cls:'ba-section-label'});
-  label.createSpan({cls:'ba-section-title',text:title});
-  const caption=label.createSpan({cls:'ba-section-description',text:description});
-  details.addEventListener('toggle',()=>{this.opened.set(id,details.open);});
-  summary.addEventListener('keydown',event=>{if(event.key==='ArrowRight'||event.key==='ArrowLeft'){event.preventDefault();details.open=event.key==='ArrowRight';this.opened.set(id,details.open);}});
+ private section(el:HTMLElement,id:string,title:string,description:string){
+  const details=el.createDiv({cls:'ba-settings-section'});details.dataset.section=id;
+  const header=details.createDiv({cls:'ba-section-header'});const label=header.createDiv({cls:'ba-section-label'});
+  label.createEl('h3',{cls:'ba-section-title',text:title});
+  const caption=label.createDiv({cls:'ba-section-description',text:description});
   return {details,caption,body:details.createDiv({cls:'ba-section-body'})};
+ }
+ private panels(el:HTMLElement){
+  const items=[['plugins',tr('插件翻译')],['service',tr('翻译服务')],['data',tr('数据管理')],['help',tr('使用说明')]] as const;
+  const prefix='ba-settings-'+ManagerSettings.nextPanelId++;
+  const nav=el.createDiv({cls:'ba-settings-tabs',attr:{role:'tablist','aria-label':tr('设置栏目')}});
+  const content=el.createDiv({cls:'ba-settings-panels'});
+  const entries=items.map(([id,label])=>{
+   const tab=nav.createEl('button',{cls:'ba-settings-tab',text:label,attr:{type:'button',role:'tab',id:prefix+'-tab-'+id,'aria-controls':prefix+'-panel-'+id}});
+   const panel=content.createDiv({cls:'ba-settings-panel',attr:{role:'tabpanel',id:prefix+'-panel-'+id,'aria-labelledby':tab.id,tabindex:'0'}});panel.dataset.panel=id;
+   return {id,tab,panel};
+  });
+  const select=(id:string,focus=false)=>{
+   this.activePanel=id;
+   for(const entry of entries){const active=entry.id===id;entry.tab.setAttribute('aria-selected',String(active));entry.tab.tabIndex=active?0:-1;entry.panel.hidden=!active;if(active&&focus){entry.tab.focus();entry.tab.scrollIntoView?.({block:'nearest',inline:'nearest'});}}
+  };
+  entries.forEach((entry,index)=>{
+   entry.tab.addEventListener('click',()=>select(entry.id));
+   entry.tab.addEventListener('keydown',event=>{
+    let next:number;
+    const direction=el.ownerDocument.defaultView?.getComputedStyle(nav).direction==='rtl'?-1:1;
+    if(event.key==='ArrowRight')next=(index+direction+entries.length)%entries.length;
+    else if(event.key==='ArrowLeft')next=(index-direction+entries.length)%entries.length;
+    else if(event.key==='Home')next=0;
+    else if(event.key==='End')next=entries.length-1;
+    else return;
+    event.preventDefault();select(entries[next].id,true);
+   });
+  });
+  select(this.activePanel);
+  return {plugins:entries[0].panel,service:entries[1].panel,data:entries[2].panel,help:entries[3].panel};
  }
  getSettingDefinitions():SettingDefinitionItem[]{
   return [{name:tr('插件翻译管理'),aliases:[tr('翻译服务'),'API Key',tr('模型'),'DeepSeek','OpenAI','DeepL',tr('词典')],render:setting=>{setting.settingEl.empty();setting.settingEl.addClass('ba-custom-settings');setting.settingEl.parentElement?.classList.add('ba-settings-container');this.renderSettings(setting.settingEl);}}];
@@ -583,13 +694,14 @@ class ManagerSettings extends PluginSettingTab {
   this.renderSettings(this.containerEl);
  }
  refreshSettings(){
+  void this.manager.flushExternalChanges();
   if(requireApiVersion('1.13.0'))this.update();
   else this.display();
  }
  private themeSettings(el:HTMLElement){
-  const p=this.manager;const section=this.section(el,'theme',tr('主题设置翻译'),tr`将当前主题在 Style Settings 中的标题、说明和选项翻译为 ${languageName(p.settings.language)}。`,false);
+  const p=this.manager;const section=this.section(el,'theme',tr('主题设置翻译'),tr`将当前主题在 Style Settings 中的标题、说明和选项翻译为 ${languageName(p.settings.language)}。`);
   const render=()=>{
-   section.body.empty();const theme=p.themeForTranslation();this.themeSource=theme;section.details.hidden=!theme;
+   section.body.empty();this.renderThemeTasks=undefined;const theme=p.themeForTranslation();this.themeSource=theme;section.details.hidden=!theme;
    if(!theme)return;
    const name=theme.name,id=themeId(name),pack=p.catalog.get(id,p.settings.language);
    const row=new Setting(section.body).setName(name).setDesc(p.busyId===id?p.progress:pack?tr`${pack.enabled?tr('译文已启用'):tr('已恢复原文')} · 已保存 ${Object.keys(pack.strings).length} 条`:tr('未翻译'));
@@ -597,43 +709,70 @@ class ManagerSettings extends PluginSettingTab {
     try{const result=p.translateTheme(()=>render());render();const r=await result;new Notice(tr`${name}：已保存 ${r.total} 条，新增翻译 ${r.translated} 条`);}catch(e){new Notice(tr((e as Error).message));}finally{render();}
    }));
    if(pack)row.addButton(b=>b.setButtonText(pack.enabled?tr('恢复原文'):tr('启用译文')).setDisabled(!!p.busyId).onClick(async()=>{try{await p.setEnabled(id,!pack.enabled);render();}catch(e){new Notice(tr((e as Error).message));}}));
-   if(p.busyId===id)new Setting(section.body).setName(tr('主题翻译进行中')).setDesc(p.progress).addButton(b=>b.setButtonText(tr('取消')).onClick(()=>p.cancel()));
+   this.renderThemeTasks=this.taskResult(section.body,id,name,true);
    section.body.createEl('p',{text:tr('主题更新后可补翻新增。仅翻译配置文字，不修改主题文件或选项值；浏览设置不会联网。')});
   };this.renderTheme=render;this.actionRenderers.push(render);render();
  }
- private taskSettings(el:HTMLElement){
-  const history=this.manager.taskHistory,section=this.section(el,'tasks',tr('最近任务'),tr('保留最近 30 次任务结果，关闭设置或重启后仍可查看。'),true);
-  this.renderTasks=()=>{
-   section.body.empty();
-   if(history.warning)section.body.createEl('p',{cls:'ba-inline-notice',text:tr('任务记录暂时无法读写；本次结果仅在内存中保留，已有记录文件不会被覆盖。')});
-   if(!history.all().length)section.body.createEl('p',{text:tr('暂无任务记录')});
-   for(const task of history.all()){
-    const row=section.body.createDiv({cls:'ba-task-record'});row.dataset.state=task.state;
-    row.createEl('strong',{text:tr`${tr(taskStates[task.state])} · ${task.target} · ${tr(taskKinds[task.kind])}`});
-    row.createEl('p',{text:tr`目标语言：${languageName(task.language)} · 开始：${new Date(task.startedAt).toLocaleString()}`});
-    if(task.finishedAt)row.createEl('p',{text:tr`结束：${new Date(task.finishedAt).toLocaleString()}`});
-    if(task.counts){const c=task.counts;row.createEl('p',{text:tr`已保存进度 ${c.completed}/${c.total} 条；本次新增 ${c.translated} 条，复用已有 ${c.reused} 条，剩余 ${c.total-c.completed} 条`});}
-    else if(task.processed!==undefined)row.createEl('p',{text:tr`本次新增或修正 ${task.processed} 条`});
-    if(task.reason)row.createEl('p',{text:tr(task.reason)});
-   }
-   section.body.createEl('p',{cls:'ba-settings-note',text:tr('按“原文＋界面角色”计数，同一句在不同角色中分别计数，通用回退不重复计数。候选变化时总数会重新计算。分批进度不等于词典已启用，任务成功后才提交词典。记录不保存源码、笔记、词条、Prompt、密钥或原始服务响应。')});
-  };this.renderTasks();
+ private taskResult(el:HTMLElement,id:string,name:string,theme=false){
+  const p=this.manager,result=el.createEl('details',{cls:'ba-task-record'});result.dataset.targetId=id;
+  const summary=result.createEl('summary'),title=summary.createEl('strong'),body=result.createDiv({attr:{'aria-live':'polite'}});let taskState='';
+  const render=()=>{
+   body.empty();const task=p.taskHistory.all().find(task=>task.language===p.settings.language&&(task.kind==='theme')===theme&&(task.targetId?task.targetId===id:task.target===name&&(theme||p.manifests().filter(m=>m.name===name).length===1)));
+   result.hidden=!task;if(!task){taskState='';return;}result.dataset.state=task.state;
+   const state=task.id+':'+task.state;if(state!==taskState){result.open=task.state==='running';taskState=state;}
+   title.textContent=tr`${tr(taskStates[task.state])} · ${task.target} · ${tr(taskKinds[task.kind])}`;
+   body.createEl('p',{text:new Date(task.finishedAt??task.startedAt).toLocaleString()});
+   if(task.state==='running'&&p.busyId===id)body.createEl('p',{text:p.progress});
+   if(task.counts){const c=task.counts;body.createEl('p',{text:task.state==='success'?tr`已完成 ${c.completed}/${c.total} 条；本次新增翻译 ${c.translated} 条`:tr`已保存进度 ${c.completed}/${c.total} 条；本次新增 ${c.translated} 条，复用已有 ${c.reused} 条，剩余 ${c.total-c.completed} 条`});}
+   else if(task.processed!==undefined)body.createEl('p',{text:tr`本次新增或修正 ${task.processed} 条`});
+   if(task.reason)body.createEl('p',{text:tr(task.reason)});
+   if(task.counts&&task.state!=='success')body.createEl('p',{text:tr('分批进度不等于词典已启用，任务成功后才提交词典。')});
+   if(task.state==='running'&&p.busyId===id)new Setting(body).addButton(b=>b.setButtonText(tr('取消')).onClick(()=>p.cancel()));
+  };render();return render;
+ }
+ private dataSettings(el:HTMLElement){
+  const p=this.manager,section=this.section(el,'data',tr('数据管理'),tr('管理词典备份、数据位置和清理；导入导出不会调用翻译服务。'));
+  section.body.createEl('p',{text:tr('词典、手动修正和页面规则保存在下方 data.json 中。要跨设备共享，请在每台设备上启用同步工具的社区插件设置同步，并使用相同的库配置目录。实际密钥需在各设备单独配置。')});
+  section.body.createEl('p',{text:tr('不要在多台离线设备同时修改词典。同步工具仍可能产生冲突；本插件检测到外部变更时会拒绝用旧快照覆盖，请先重新加载词典。')});
+  const paths=section.body.createDiv();
+  for(const [local,label]of [[false,tr('词典与设置位置')],[true,tr('任务与续翻进度位置')]] as const){
+   paths.createEl('p',{text:label});paths.createEl('code',{text:p.dataPath(local)+(local?'':'/data.json')});
+   const row=new Setting(paths);
+   row.addButton(b=>b.setButtonText(tr('复制路径')).onClick(async()=>{try{await el.ownerDocument.defaultView!.navigator.clipboard.writeText(p.dataPath(local)+(local?'':'/data.json'));new Notice(tr('路径已复制'));}catch{new Notice(tr('无法复制路径，请手动复制'));}}));
+   if(Platform.isDesktopApp&&!Platform.isMobile)row.addButton(b=>b.setButtonText(tr('打开文件夹')).onClick(async()=>{try{await p.openDataLocation(local);}catch(e){new Notice(tr((e as Error).message));}}));
+  }
+  section.body.createEl('p',{cls:'ba-settings-note',text:tr('任务与进度不写入共享 data.json；桌面端继续使用库外目录，移动端仍在插件目录。其他同步工具可能同步移动端文件。升级保留旧词典备份，不会自动删除。')});
+  const controls=section.body.createDiv();
+  const run=async(action:()=>Promise<void>)=>{try{const pending=action();this.updateActions();await pending;}catch(e){new Notice(tr((e as Error).message));}finally{this.updateActions();}};
+  const render=()=>{
+   controls.empty();const disabled=!!p.busyId||p.serviceBusy;
+   new Setting(controls).setName(tr('词典备份')).setDesc(tr('导出全部语言及手动修正到库内 UI Translator exports 文件夹；不导出服务配置或密钥。词条本身可能含私人文本，请妥善保管。')).addButton(b=>b.setButtonText(tr('导出词典')).setDisabled(disabled).onClick(()=>run(()=>p.exportDictionaryData()))).addButton(b=>b.setButtonText(tr('导入词典')).setDisabled(disabled).onClick(()=>run(()=>p.importDictionaryData())));
+   new Setting(controls).setName(tr('重新加载词典')).setDesc(tr('重新读取同步到的词典和设置，不调用翻译服务；未保存的服务草稿不会自动提交。')).addButton(b=>b.setButtonText(tr('重新加载')).setDisabled(disabled).onClick(()=>run(()=>p.reloadSharedData())));
+   let kind:DataDeletion='history';let selected=p.catalog.all()[0];
+   const deletion=new Setting(controls).setName(tr('删除数据')).setDesc(tr('仅影响当前库；设置、密钥、笔记及旧备份保留。删除词典会同步到其他设备，请先导出。'));
+   deletion.addDropdown(d=>d.addOptions({history:tr('仅任务记录'),progress:tr('仅续翻进度'),dictionary:tr('选定词典'),dictionaries:tr('所有语言词典'),all:tr('全部翻译数据')}).setValue(kind).setDisabled(disabled).onChange(value=>{kind=value as DataDeletion;selection.hidden=kind!=='dictionary';}));
+   const selection=controls.createDiv();selection.hidden=true;
+   if(p.catalog.all().length)new Setting(selection).setName(tr('选择词典')).addDropdown(d=>{p.catalog.all().forEach((pack,index)=>{d.addOption(String(index),pack.pluginId+' · '+languageName(pack.language));});d.setValue('0').setDisabled(disabled).onChange(value=>{selected=p.catalog.all()[Number(value)];});});
+   deletion.addButton(b=>b.setButtonText(tr('删除数据…')).setDisabled(disabled).onClick(()=>run(()=>p.deleteTranslationData(kind,selected?.pluginId,selected?.language))));
+  };
+  this.actionRenderers.push(render);render();
  }
  private renderSettings(el:HTMLElement){
-  const p=this.manager;this.actionRenderers=[];el.empty();el.dataset.baIgnore='';el.addClass('ba-settings');
+  const p=this.manager;this.actionRenderers=[];this.renderPluginTasks=undefined;this.renderThemeTasks=undefined;el.empty();el.dataset.baIgnore='';el.addClass('ba-settings');
   const intro=el.createDiv({cls:'ba-settings-intro'});new Setting(intro).setName(tr('插件翻译管理')).setHeading();intro.createEl('p',{text:tr('离线词典，按需生成。不修改插件源码。')});
-  const status=el.createDiv({cls:'ba-settings-status'});
-  new Setting(status).setName(tr('显示已保存的译文')).setDesc(tr('暂停时恢复原文，各语言已保存的词典都会保留。')).addToggle(t=>t.setValue(p.settings.uiEnabled).onChange(async value=>{try{await p.applySettings({...p.settings,uiEnabled:value});}catch(e){new Notice(tr((e as Error).message));this.refreshSettings();}}));
-  const general=el.createDiv({cls:'ba-general-settings'});
+  const panels=this.panels(el);
+  const status=panels.plugins.createDiv({cls:'ba-settings-status'});
+  new Setting(status).setName(tr('显示已保存的译文')).setDesc(tr('影响全部插件和主题；关闭只恢复原文，不删除任何语言的词典。')).addToggle(t=>t.setValue(p.settings.uiEnabled).onChange(async value=>{try{await p.applySettings({...p.settings,uiEnabled:value});}catch(e){new Notice(tr((e as Error).message));this.refreshSettings();}}));
+  const general=panels.plugins.createDiv({cls:'ba-general-settings'});
   new Setting(general).setName(tr('目标语言')).setDesc(tr('默认跟随 Obsidian；手动选择只改变翻译目标，不改变本插件的界面语言。各语言的词典与续译进度独立保存。')).addDropdown(d=>{d.addOption('auto',tr('跟随 Obsidian（自动）'));for(const [id,language] of Object.entries(targetLanguages))d.addOption(id,language.name);d.setValue(p.preferences.targetLanguage).setDisabled(!!p.busyId||p.serviceBusy).onChange(async value=>{try{await p.setTargetLanguage(value as LanguagePreference);}catch(e){new Notice(tr((e as Error).message));}this.refreshSettings();});});
   general.createEl('p',{cls:'ba-settings-note',text:tr`当前翻译目标：${languageName(p.settings.language)}`});
-  this.serviceSettings(el);
-  this.taskSettings(el);
-  const plugins=this.section(el,'plugins',tr('插件翻译'),tr('查找可翻译的插件，生成或管理当前目标语言的词典。'),true);
+  this.serviceSettings(panels.service);
+  this.dataSettings(panels.data);
+  const plugins=this.section(panels.plugins,'plugins',tr('插件翻译'),tr('查找可翻译的插件，生成或管理当前目标语言的词典。'));
   const method=plugins.body.createDiv({cls:'ba-method-panel'});
   const renderMethod=()=>{
    method.empty();
-   if(this.serviceDraftChanged()){method.createEl('p',{cls:'ba-inline-notice',text:tr('服务尚未保存，请先保存上方配置，再开始翻译。')});return;}
+   if(this.serviceDraftChanged()){method.createEl('p',{cls:'ba-inline-notice',text:tr('服务尚未保存，请先在“翻译服务”栏目保存配置，再开始翻译。')});return;}
    const service=tr(services[p.preferences.serviceId].name);
    const route=method.createDiv({cls:'ba-route'});route.createSpan({cls:'ba-route-label',text:tr('执行服务')});route.createSpan({cls:'ba-route-value',text:p.preferences.serviceId==='local-cli'?service+' · '+cliNames[readCliOptions(profileFor(p.preferences).cli).kind]:service});
    if(this.cliActive()&&Platform.isDesktopApp&&!Platform.isMobile){
@@ -649,10 +788,11 @@ class ManagerSettings extends PluginSettingTab {
    }
   };
   this.actionRenderers.push(renderMethod);renderMethod();
+  const taskWarning=plugins.body.createEl('p',{cls:'ba-inline-notice',text:tr('任务记录暂时无法读写；本次结果仅在内存中保留，已有记录文件不会被覆盖。')});taskWarning.hidden=!p.taskHistory.warning;
   const search=new Setting(plugins.body).setName(tr('查找插件'));const summary=plugins.body.createEl('p',{cls:'ba-list-summary'});summary.setAttribute('aria-live','polite');const list=plugins.body.createDiv({cls:'ba-plugin-list'});
   const render=()=>{
    // Browsing uses manifests and saved dictionaries only; source extraction belongs to explicit translation actions.
-   list.empty();const manifests=p.manifests(),query=this.query.trim().toLowerCase();const matching=manifests.filter(m=>(m.name+' '+m.id).toLowerCase().includes(query));
+   list.empty();const taskRenderers:(()=>void)[]=[];this.renderPluginTasks=()=>{taskWarning.hidden=!p.taskHistory.warning;taskRenderers.forEach(render=>render());};const manifests=p.manifests(),query=this.query.trim().toLowerCase();const matching=manifests.filter(m=>(m.name+' '+m.id).toLowerCase().includes(query));
    summary.textContent=tr`显示 ${matching.length} / ${manifests.length} 个已安装插件；仅在主动翻译时处理所选插件，不自动识别或隐藏界面语言。`;
    if(!matching.length)list.createEl('p',{cls:'ba-empty',text:query?tr('没有匹配的插件，试试其他名称。'):tr('没有其他已安装插件。')});
    for(const manifest of matching){
@@ -672,21 +812,21 @@ class ManagerSettings extends PluginSettingTab {
     }));
     if(!source)addCorrection();
     if(pack)row.addButton(b=>b.setButtonText(pack.enabled?tr('恢复原文'):tr('启用译文')).setDisabled(!!p.busyId).onClick(async()=>{try{await p.setEnabled(manifest.id,!pack.enabled);render();}catch(e){new Notice(tr((e as Error).message));}}));
+    taskRenderers.push(this.taskResult(list,manifest.id,manifest.name));
    }
-   if(p.busyId)new Setting(list).setName(tr('翻译进行中')).setDesc(p.progress).addButton(b=>b.setButtonText(tr('取消')).onClick(()=>p.cancel()));
   };
   this.actionRenderers.push(render);
   search.settingEl.addClass('ba-plugin-search');
   search.addText(t=>t.setPlaceholder(tr('插件名称或 ID')).setValue(this.query).onChange(v=>{this.query=v;render();}));render();
-  this.themeSettings(el);
-  const help=this.section(el,'help',tr('使用说明'),tr('了解翻译范围、词典保存与原文保护。'));
+  this.themeSettings(panels.plugins);
+  const help=this.section(panels.help,'help',tr('使用说明'),tr('了解翻译范围、词典保存与原文保护。'));
   help.body.createEl('p',{text:tr('点击“翻译”后才会请求翻译服务。译文保存在本机，之后打开界面直接应用。插件名字、笔记和插件文件保持原样。')});
   help.body.createEl('p',{text:tr('词条翻译仅扫描明确用于显示的静态词条，并补充设置页中观察到的文案；CLI 生成词典则发送完整 JS 源码供模型结合上下文筛选。两种方案都可能漏掉动态文本或图片内文字。菜单匹配存在歧义时保留原文。')});
  }
  private serviceSettings(el:HTMLElement){
   const p=this.manager;let selected=this.selected??p.preferences.serviceId;
   const {drafts,models,manual}=this;
-  const {details:serviceSection,caption:summary,body}=this.section(el,'service',tr('翻译服务'),tr`当前服务：${tr(services[p.preferences.serviceId].name)}`,!profileFor(p.preferences).secretName);
+  const {details:serviceSection,caption:summary,body}=this.section(el,'service',tr('翻译服务'),tr`当前服务：${tr(services[p.preferences.serviceId].name)}`);
   const guide=body.createEl('details',{cls:'ba-keychain-guide',attr:{'aria-label':tr('首次配置密钥')}});
   guide.createEl('summary',{text:tr('首次配置密钥')});
   const steps=guide.createEl('ol');
@@ -699,7 +839,7 @@ class ManagerSettings extends PluginSettingTab {
   const form=body.createDiv({cls:'ba-service-form'});const feedback=body.createEl('p',{cls:'ba-service-feedback'});feedback.setAttribute('aria-live','polite');
   const pending=body.createEl('p',{cls:'ba-inline-notice'});
   const render=()=>{
-   form.empty();const id=selected;guide.hidden=id==='local-cli';pending.textContent=this.serviceDraftChanged()?tr('服务尚未保存，请先保存上方配置，再开始翻译。'):'';pending.hidden=!this.serviceDraftChanged();let draft=drafts.get(id);if(!draft){draft=profileFor(p.preferences,id);drafts.set(id,draft);}const profile=draft;
+   form.empty();const id=selected;guide.hidden=id==='local-cli';pending.textContent=this.serviceDraftChanged()?tr('服务尚未保存，请先在“翻译服务”栏目保存配置，再开始翻译。'):'';pending.hidden=!this.serviceDraftChanged();let draft=drafts.get(id);if(!draft){draft=profileFor(p.preferences,id);drafts.set(id,draft);}const profile=draft;
    new Setting(form).setName(tr('翻译服务')).addDropdown(d=>{d.addOptions(Object.fromEntries(Object.entries(services).map(([key,s])=>[key,tr(s.name)]))).setValue(id).setDisabled(p.serviceBusy||!!p.busyId).onChange(value=>{selected=value as ServiceId;this.selected=selected;feedback.textContent='';render();this.updateActions();});});
    if(id==='local-cli'){
     const cli=profile.cli??=readCliOptions(undefined),disabled=p.serviceBusy||!!p.busyId||!Platform.isDesktopApp||Platform.isMobile;

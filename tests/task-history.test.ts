@@ -29,6 +29,11 @@ test('damaged history is preserved, and write failures retain in-memory results 
  const clean=fixture(),other=new TaskHistory(clean.files);await other.load();clean.write.mockRejectedValueOnce(new Error('Disk full'));const running=await other.start('page','Fixture','en');expect(other.warning).toBe(true);
  running.processed=2;await other.finish(running,'success');expect(other.warning).toBe(false);expect(JSON.parse(clean.data.get('translation-tasks.json')!)[0]).toMatchObject({state:'success',processed:2});
 });
+test('target ids survive reload while legacy records remain readable and invalid ids preserve the file',async()=>{
+ const f=fixture(),history=new TaskHistory(f.files);await history.load();await history.start('source','Old display name','en','fixture-id');await history.start('labels','Legacy name','ja');
+ const loaded=new TaskHistory(f.files);await loaded.load();expect(loaded.warning).toBe(false);expect(loaded.all()[1].targetId).toBe('fixture-id');expect(loaded.all()[0].targetId).toBeUndefined();
+ const saved=JSON.parse(f.data.get('translation-tasks.json')!);saved[0].targetId=42;const bad=JSON.stringify(saved);f.data.set('translation-tasks.json',bad);const rejected=new TaskHistory(f.files);await rejected.load();expect(rejected.warning).toBe(true);expect(f.data.get('translation-tasks.json')).toBe(bad);
+});
 test('history reload validates counters and strips unrecognized content fields',async()=>{
  const f=fixture(),h=new TaskHistory(f.files);await h.load();const task=await h.start('labels','Fixture','en');await h.finish(task,'cancelled');
  const saved=JSON.parse(f.data.get('translation-tasks.json')!);saved[0].prompt='PRIVATE';saved[0].reason='PRIVATE';f.data.set('translation-tasks.json',JSON.stringify(saved));
