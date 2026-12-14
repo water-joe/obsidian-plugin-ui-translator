@@ -653,7 +653,7 @@ class ManagerSettings extends PluginSettingTab {
  private section(el:HTMLElement,id:string,title:string,description:string){
   const details=el.createDiv({cls:'ba-settings-section'});details.dataset.section=id;
   const header=details.createDiv({cls:'ba-section-header'});const label=header.createDiv({cls:'ba-section-label'});
-  label.createEl('h3',{cls:'ba-section-title',text:title});
+  new Setting(label).setName(title).setHeading();
   const caption=label.createDiv({cls:'ba-section-description',text:description});
   return {details,caption,body:details.createDiv({cls:'ba-section-body'})};
  }

@@ -12,7 +12,7 @@ vi.mock('obsidian',()=>{
  class Setting{
   settingEl:HTMLElement;controlEl:HTMLElement;
   constructor(parent:HTMLElement){this.settingEl=document.createElement('div');this.settingEl.className='setting-item';this.controlEl=document.createElement('div');this.settingEl.append(this.controlEl);parent.append(this.settingEl);}
-  setName(value:string){this.settingEl.dataset.name=value;return this;}setDesc(value:string){this.settingEl.dataset.desc=value;return this;}setHeading(){return this;}
+  setName(value:string){this.settingEl.dataset.name=value;return this;}setDesc(value:string){this.settingEl.dataset.desc=value;return this;}setHeading(){this.settingEl.classList.add('setting-item-heading');this.settingEl.prepend(this.settingEl.dataset.name??'');return this;}
   addText(callback:any){callback(new Component(this.controlEl,'input'));return this;}addDropdown(callback:any){callback(new Component(this.controlEl,'select'));return this;}addButton(callback:any){callback(new Component(this.controlEl,'button'));return this;}addToggle(callback:any){return this.addText(callback);}addComponent(callback:any){callback(this.controlEl);return this;}
  }
  return {
@@ -42,7 +42,7 @@ async function fixture(options:{theme?:string;styleSettings?:boolean;source?:str
  dom();const events=new Map<string,()=>void>();const app:any={customCss:{theme:options.theme??''},vault:{configDir:'.obsidian',adapter:{exists:async()=>false,read:vi.fn(async()=>options.source??'body {}')}},plugins:{manifests:options.manifests??{},plugins:options.styleSettings?{'obsidian-style-settings':{}}:{}},workspace:{containerEl:document.body,on(name:string,callback:()=>void){events.set(name,callback);},onLayoutReady(){},iterateAllLeaves(){}}};
  const p=new Manager(app,{id:'multilingual-ui-translator'}as any);managers.push(p);await p.onload();app.tab.display();return {p,app,el:app.tab.containerEl as HTMLElement,events};
 }
-function row(el:HTMLElement,name:string){const r=[...el.querySelectorAll<HTMLElement>('.setting-item')].find(r=>r.dataset.name===name);if(!r)throw new Error('Missing row '+name);return r;}
+function row(el:HTMLElement,name:string){const r=[...el.querySelectorAll<HTMLElement>('.setting-item:not(.setting-item-heading)')].find(r=>r.dataset.name===name);if(!r)throw new Error('Missing row '+name);return r;}
 function change(el:HTMLElement,value:string){(el as HTMLInputElement).value=value;el.dispatchEvent(new Event('change'));}
 function button(el:HTMLElement,text:string){const b=[...el.querySelectorAll('button')].find(b=>b.textContent===text);if(!b)throw new Error('Missing button '+text);return b;}
 
@@ -62,7 +62,7 @@ test('plugin homepage starts with global display and target language controls be
  const toggle=row(el,'显示已保存的译文'),language=row(el,'目标语言');
  expect(toggle.closest('[role="tabpanel"]')).toBe(panel);expect(language.closest('[role="tabpanel"]')).toBe(panel);
  expect(toggle.dataset.desc).toBe('影响全部插件和主题；关闭只恢复原文，不删除任何语言的词典。');
- expect([...panel.querySelectorAll<HTMLElement>('.setting-item')].slice(0,2)).toEqual([toggle,language]);
+ expect([...panel.querySelectorAll<HTMLElement>('.setting-item:not(.setting-item-heading)')].slice(0,2)).toEqual([toggle,language]);
  expect([...panel.querySelectorAll<HTMLElement>('[data-section]')].map(section=>section.dataset.section)).toEqual(['plugins','theme']);
  vi.mocked(getLanguage).mockReturnValue('en');app.tab.display();
  expect(row(el,'Show saved translations').dataset.desc).toBe('Applies to all plugins and themes. Turning this off restores original text without deleting dictionaries for any language.');
@@ -269,7 +269,7 @@ test('CLI model picker follows the CLI by default, keeps custom IDs separate, an
  expect(model().value).toBe('default');expect([...model().options].map(o=>o.textContent)).toEqual(['默认模型（推荐）','自定义模型…']);
  expect(el.querySelector<HTMLDetailsElement>('.ba-cli-advanced')!.open).toBe(true);expect(row(el,'后台执行权限').dataset.desc).toContain('不弹出权限询问');expect(row(el,'后台执行权限').textContent).toContain('无工具 · 不询问');
  change(model(),'custom');change(row(el,'模型名称').querySelector('input')!,'my-provider-model');button(el,'仅保存').click();await vi.waitFor(()=>expect(p.serviceBusy).toBe(false));expect(p.preferences.profiles['local-cli']!.model).toBe('my-provider-model');
- change(model(),'default');expect([...el.querySelectorAll<HTMLElement>('.setting-item')].some(r=>r.dataset.name==='模型名称')).toBe(false);button(el,'仅保存').click();await vi.waitFor(()=>expect(p.serviceBusy).toBe(false));expect(p.preferences.profiles['local-cli']!.model).toBe('');
+ change(model(),'default');expect([...el.querySelectorAll<HTMLElement>('.setting-item:not(.setting-item-heading)')].some(r=>r.dataset.name==='模型名称')).toBe(false);button(el,'仅保存').click();await vi.waitFor(()=>expect(p.serviceBusy).toBe(false));expect(p.preferences.profiles['local-cli']!.model).toBe('');
  expect(requestUrl).not.toHaveBeenCalled();
 });
 
@@ -300,7 +300,7 @@ test('provider selection gates source mode and each plugin has one matching prim
   app.tab.display();await vi.waitFor(()=>expect(el.querySelector('[data-plugin-id="fixture"]')).not.toBeNull());
   expect(row(el,'Fixture').querySelectorAll('button').length).toBe(1);expect(button(row(el,'Fixture'),'翻译')).toBeTruthy();
   expect([...el.querySelectorAll('button')].some(b=>b.textContent==='生成翻译'||b.textContent==='CLI 生成词典')).toBe(false);
-  expect([...el.querySelectorAll<HTMLElement>('.setting-item')].some(r=>r.dataset.name==='翻译方式')).toBe(false);
+  expect([...el.querySelectorAll<HTMLElement>('.setting-item:not(.setting-item-heading)')].some(r=>r.dataset.name==='翻译方式')).toBe(false);
   change(row(el,'翻译服务').querySelector('select')!,'local-cli');expect(button(row(el,'Fixture'),'翻译').disabled).toBe(true);expect(el.textContent).toContain('服务尚未保存');
   button(el,'仅保存').click();await vi.waitFor(()=>expect(p.serviceBusy).toBe(false));
   expect(p.preferences.serviceId).toBe('local-cli');expect(button(row(el,'Fixture'),'生成翻译').disabled).toBe(false);expect([...row(el,'Fixture').querySelectorAll('button')].map(b=>b.textContent)).toEqual(['生成翻译']);
@@ -312,7 +312,7 @@ test('provider selection gates source mode and each plugin has one matching prim
   change(row(el,'翻译方式').querySelector('select')!,'source');await vi.waitFor(()=>expect(p.serviceBusy).toBe(false));
   change(row(el,'翻译服务').querySelector('select')!,'custom');expect([...row(el,'Fixture').querySelectorAll('button')].some(b=>b.textContent==='生成翻译')).toBe(false);expect(button(row(el,'Fixture'),'翻译').disabled).toBe(true);
   const serviceTest=vi.spyOn(p,'testService');button(el,'仅保存').click();await vi.waitFor(()=>expect(p.preferences.serviceId).toBe('custom'));await vi.waitFor(()=>expect(p.serviceBusy).toBe(false));
-  expect(serviceTest).not.toHaveBeenCalled();expect(button(row(el,'Fixture'),'翻译').disabled).toBe(false);expect([...el.querySelectorAll<HTMLElement>('.setting-item')].some(r=>r.dataset.name==='翻译方式')).toBe(false);
+  expect(serviceTest).not.toHaveBeenCalled();expect(button(row(el,'Fixture'),'翻译').disabled).toBe(false);expect([...el.querySelectorAll<HTMLElement>('.setting-item:not(.setting-item-heading)')].some(r=>r.dataset.name==='翻译方式')).toBe(false);
   expect(requestUrl).not.toHaveBeenCalled();
  }finally{el.remove();}
 });
@@ -372,7 +372,7 @@ test('mobile keeps CLI-only actions unavailable while API label translation rema
 
 test('settings switch to CLI, detect without translation, save-only, reload, and explicitly test separately',async()=>{
  const {p,app,el}=await fixture();change(row(el,'翻译服务').querySelector('select')!,'local-cli');
- expect(el.querySelector<HTMLElement>('.ba-keychain-guide')!.hidden).toBe(true);expect([...el.querySelectorAll<HTMLElement>('.setting-item')].some(r=>r.dataset.name==='API Key')).toBe(false);
+ expect(el.querySelector<HTMLElement>('.ba-keychain-guide')!.hidden).toBe(true);expect([...el.querySelectorAll<HTMLElement>('.setting-item:not(.setting-item-heading)')].some(r=>r.dataset.name==='API Key')).toBe(false);
  button(el,'检测 CLI').click();await vi.waitFor(()=>expect(p.serviceBusy).toBe(false));
  expect(detectCli).toHaveBeenCalledOnce();expect(row(el,'程序路径').querySelector('input')!.value).toBe('C:\\CLI\\claude.exe');expect(requestUrl).not.toHaveBeenCalled();
  change(row(el,'超时秒数').querySelector('input')!,'300');button(el,'仅保存').click();await vi.waitFor(()=>expect(el.textContent).toContain('配置已保存，未发起翻译'));
